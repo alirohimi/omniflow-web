@@ -12,7 +12,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
 import { coachAsk, applyAction as applyAiAction, type Action } from '../ai';
-import { FAMED_STRATEGIES } from '../domain/enums';
 import type { CoachContext } from '../ai/coach';
 import type { CoachThread } from '../domain/types';
 import {
@@ -310,7 +309,6 @@ export function CoachView() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const strategyRef = useRef<HTMLDivElement | null>(null);
 
   const hasLLM = store.llmConfig != null;
   const llmAllowed = store.entitlements.has('llm-coach');
@@ -362,34 +360,6 @@ export function CoachView() {
   const toggleThinking = () => {
     store.setPrefs({ coachThinking: !coachThinking });
   };
-
-  // Portfolio strategy picker (FAMED_STRATEGIES).
-  const coachStrategy = store.vault?.prefs.coachStrategy ?? '60-40';
-  const [strategyOpen, setStrategyOpen] = useState(false);
-  const setStrategy = (key: string) => {
-    store.setPrefs({ coachStrategy: key });
-    setStrategyOpen(false);
-  };
-  const strategyName = FAMED_STRATEGIES[coachStrategy as keyof typeof FAMED_STRATEGIES]?.name ?? coachStrategy;
-
-  // Close strategy popover on outside tap / Escape.
-  useEffect(() => {
-    if (!strategyOpen) return;
-    const onDoc = (e: PointerEvent) => {
-      if (strategyRef.current && !strategyRef.current.contains(e.target as Node)) {
-        setStrategyOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setStrategyOpen(false);
-    };
-    document.addEventListener('pointerdown', onDoc);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDoc);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [strategyOpen]);
 
   const send = async (text: string, image?: string) => {
     const q = text.trim();
@@ -769,33 +739,6 @@ export function CoachView() {
                     <span>{coachThinking ? 'Thinking' : 'Fast'}</span>
                   </button>
 
-                  <div ref={strategyRef} style={{ position: 'relative' }}>
-                    <button
-                      type="button"
-                      className="gem-tool-pill"
-                      onClick={() => setStrategyOpen((o) => !o)}
-                      aria-expanded={strategyOpen}
-                      title="Portfolio strategy the coach follows for new money"
-                    >
-                      <span>◉</span>
-                      <span>{strategyName}</span>
-                    </button>
-                    {strategyOpen && (
-                      <div className="gem-strategy-pop">
-                        {Object.values(FAMED_STRATEGIES).map((s) => (
-                          <button
-                            key={s.key}
-                            type="button"
-                            className={`gem-strategy-opt${s.key === coachStrategy ? ' on' : ''}`}
-                            onClick={() => setStrategy(s.key)}
-                          >
-                            <div className="gem-strategy-name">{s.name}</div>
-                            <div className="gem-strategy-blurb">{s.blurb}</div>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
                 </div>
 
                 <button
