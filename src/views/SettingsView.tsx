@@ -218,7 +218,7 @@ export function SettingsView() {
         </div>
       </div>
 
-      <div className="grid-2" style={{ marginBottom: 20, alignItems: 'start' }}>
+      <div className="grid-2" style={{ alignItems: 'start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
           <div className="card" style={{ marginBottom: 0 }}>
             <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Preferences</h2>
@@ -355,6 +355,17 @@ export function SettingsView() {
               ) : null}
             </div>
           </div>
+
+          <div className="card" style={{ marginBottom: 0 }}>
+            <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Security Architecture</h2>
+            <p className="muted small" style={{ margin: 0 }}>
+              Everything is encrypted at rest with AES-256-GCM using a key derived
+              from your password (PBKDF2, 210k iterations). Only the ciphertext
+              is written to the database; your password and decrypted data never
+              leave this device. A wrong password fails to decrypt — there is
+              no bypass and no recovery.
+            </p>
+          </div>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
@@ -400,17 +411,6 @@ export function SettingsView() {
                 the vault exists only in this session and is lost on reload.
               </p>
             )}
-          </div>
-
-          <div className="card" style={{ marginBottom: 0 }}>
-            <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Security Architecture</h2>
-            <p className="muted small" style={{ margin: 0 }}>
-              Everything is encrypted at rest with AES-256-GCM using a key derived
-              from your password (PBKDF2, 210k iterations). Only the ciphertext
-              is written to the database; your password and decrypted data never
-              leave this device. A wrong password fails to decrypt — there is
-              no bypass and no recovery.
-            </p>
           </div>
 
           {auth.cloudAvailable && auth.user && (
@@ -506,7 +506,7 @@ export function SettingsView() {
       </div>
 
       {store.isAdminUser && auth.cloudAvailable && auth.user && (
-        <section style={{ marginTop: 28 }} aria-label="Admin AI model control">
+        <section style={{ marginTop: 24, paddingTop: 24, borderTop: '1px solid var(--line)' }} aria-label="Admin AI model control">
           <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div className="page-badge" style={{ marginBottom: 6 }}>
@@ -528,9 +528,9 @@ export function SettingsView() {
             {/* Left: Provider, API Key, Gemini/Model Presets, Save & Test */}
             <div className="card">
               <div className="row" style={{ marginBottom: 12 }}>
-                <h3 style={{ margin: 0, fontSize: 16 }}>Platform AI Provider</h3>
+                <h2 style={{ margin: 0, fontSize: 16 }}>Platform AI Provider</h2>
                 {defKeyMasked && defProvider !== 'none' && (
-                  <span className="chip sm ok">Key Stored · …{store.defaultLlm?.key_finger ?? ''}</span>
+                  <span className="chip sm ok">Key Stored · …{(store.defaultLlm?.key_finger ?? '').slice(-8)}</span>
                 )}
               </div>
 
@@ -703,7 +703,7 @@ export function SettingsView() {
             <div className="card">
               <div className="row" style={{ marginBottom: 12 }}>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: 16 }}>Users &amp; Vault Sync</h3>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>Users &amp; Vault Sync</h2>
                   <div className="small muted">{members.length} registered {members.length === 1 ? 'account' : 'accounts'}</div>
                 </div>
                 <button type="button" className="btn ghost sm" onClick={() => void refreshAdmin()}>
