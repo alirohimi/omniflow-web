@@ -490,6 +490,39 @@ describe('extended-entity CRUD (budgets/recurring/liabilities/assets/dividends/d
     await unmount();
   });
 
+  it('updateAccount({ isSubView: undefined }) and { isSubView: false } clear an excluded sleeve flag', async () => {
+    const { storeRef, unmount } = await unlockFreshVault('user-subview-clear');
+    const store = storeRef.current!;
+
+    let accId = '';
+    await act(async () => {
+      accId = store.addAccount({ platformName: 'Stashaway Monthly Portofolio', accountType: 'robo', initialDepositBase: 39_401.83 });
+      store.updateAccount(accId, { isSubView: true });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(storeRef.current!.vault!.accounts[0].isSubView).toBe(true);
+
+    await act(async () => {
+      store.updateAccount(accId, { isSubView: undefined });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(storeRef.current!.vault!.accounts[0].isSubView).toBeUndefined();
+
+    await act(async () => {
+      store.updateAccount(accId, { isSubView: true });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(storeRef.current!.vault!.accounts[0].isSubView).toBe(true);
+
+    await act(async () => {
+      store.updateAccount(accId, { isSubView: false });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(storeRef.current!.vault!.accounts[0].isSubView).toBeUndefined();
+    expect(storeRef.current!.vault!.accounts[0].initialDepositBase).toBe(39_401.83);
+    await unmount();
+  });
+
   it('deleteHolding clears stale brokerValueBase when the last holding is removed', async () => {
     const { storeRef, unmount } = await unlockFreshVault('user-del-last-holding');
     const store = storeRef.current!;

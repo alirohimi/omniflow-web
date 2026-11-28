@@ -1139,6 +1139,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const wantsClearBroker =
           'brokerValueBase' in patch &&
           !(Number.isFinite(patch.brokerValueBase) && (patch.brokerValueBase ?? 0) > 0);
+        const wantsClearSubView = 'isSubView' in patch && !patch.isSubView;
         const next = {
           ...prev,
           accounts: prev.accounts.map((a) => {
@@ -1148,6 +1149,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
             if (clean.brokerValueBase != null && (!Number.isFinite(clean.brokerValueBase) || clean.brokerValueBase <= 0)) {
               delete merged.brokerValueBase;
             }
+            if (wantsClearSubView) delete merged.isSubView;
             return merged;
           }),
           updatedAt: Date.now(),

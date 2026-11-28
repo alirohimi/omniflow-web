@@ -281,6 +281,7 @@ export function InvestmentsView() {
         return {
           account: l.account,
           isEmergency,
+          brokerLocked: Number.isFinite(l.account.brokerValueBase) && (l.account.brokerValueBase ?? 0) > 0,
           depositBase: deposit,
           valueBase: val,
           pnlBase: profit,
@@ -289,6 +290,29 @@ export function InvestmentsView() {
         };
       });
   }, [pnl, reservedIds]);
+
+  const brokerLockedAccounts = useMemo(
+    () =>
+      vault.accounts.filter((a) => {
+        if (a.isSubView) return false;
+        if (!Number.isFinite(a.brokerValueBase) || (a.brokerValueBase ?? 0) <= 0) return false;
+        const liveLine = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
+        return (liveLine?.lines.length ?? 0) > 0 || (liveLine?.valueBase ?? 0) > 0;
+      }),
+    [vault.accounts, live.portfolio],
+  );
+  const subViewAccounts = useMemo(
+    () => vault.accounts.filter((a) => Boolean(a.isSubView)),
+    [vault.accounts],
+  );
+  const clearAllBrokerLocks = () => {
+    for (const a of brokerLockedAccounts) store.updateAccount(a.id, { brokerValueBase: undefined });
+    toast('Switched all locked accounts back to live market quotes.', 'ok');
+  };
+  const includeAllSubViews = () => {
+    for (const a of subViewAccounts) store.updateAccount(a.id, { isSubView: undefined });
+    toast('Included all accounts in Portfolio & Net Worth totals.', 'ok');
+  };
 
   const investRows = useMemo(() => accountRows.filter((r) => !r.isEmergency), [accountRows]);
   const emergencyRows = useMemo(() => accountRows.filter((r) => r.isEmergency), [accountRows]);
@@ -670,6 +694,10 @@ export function InvestmentsView() {
       currentPriceLocal: local || undefined,
       currentPriceBase: priceBase || undefined,
     });
+    const addedAcct = vault.accounts.find((a) => a.id === accountId);
+    if (addedAcct && Number.isFinite(addedAcct.brokerValueBase) && (addedAcct.brokerValueBase ?? 0) > 0) {
+      store.updateAccount(addedAcct.id, { brokerValueBase: undefined });
+    }
     setSymbol(''); setUnits(''); setEntry(''); setAmount('');
     toast(`Added ${finalSymbol} to target account`);
   };
@@ -713,6 +741,9 @@ export function InvestmentsView() {
       refPrice: ref,
       ...(refFxRate ? { refFxRate } : {}),
     });
+    if (targetAcct && Number.isFinite(targetAcct.brokerValueBase) && (targetAcct.brokerValueBase ?? 0) > 0) {
+      store.updateAccount(targetAcct.id, { brokerValueBase: undefined });
+    }
     setSymbol('');
     setRoboSleevePct('');
     toast(`Added ${sym} (${pct}%) sleeve to ${targetAcct!.platformName}`);
@@ -780,7 +811,7 @@ export function InvestmentsView() {
         : (line && line.costBase > 0 ? String(Math.round(line.costBase * 100) / 100) : '');
       const broker = Number.isFinite(a.brokerValueBase) && (a.brokerValueBase ?? 0) > 0
         ? String(Math.round(a.brokerValueBase! * 100) / 100)
-        : (line && line.valueBase > 0 ? String(Math.round(line.valueBase * 100) / 100) : '');
+        : '';
       brokerSeeds[a.id] = broker;
     }
     setCostDrafts(seeds);
@@ -925,6 +956,10 @@ export function InvestmentsView() {
         }
       }
       store.updateHolding(h.id, patch);
+      const editAcct = vault.accounts.find((a) => a.id === h.accountId);
+      if (editAcct && Number.isFinite(editAcct.brokerValueBase) && (editAcct.brokerValueBase ?? 0) > 0) {
+        store.updateAccount(editAcct.id, { brokerValueBase: undefined });
+      }
       closeEdit();
       toast(`Updated ${newSym} (${pct}%)`);
       return;
@@ -947,6 +982,10 @@ export function InvestmentsView() {
         currentPriceLocal: v,
         currentPriceBase: priceBase,
       });
+      const editAcct = vault.accounts.find((a) => a.id === h.accountId);
+      if (editAcct && Number.isFinite(editAcct.brokerValueBase) && (editAcct.brokerValueBase ?? 0) > 0) {
+        store.updateAccount(editAcct.id, { brokerValueBase: undefined });
+      }
       closeEdit();
       toast(`Updated ${mSymbol.trim().toUpperCase() || h.symbol}`);
       return;
@@ -978,6 +1017,10 @@ export function InvestmentsView() {
       currentPriceLocal: local || undefined,
       currentPriceBase: priceBase || undefined,
     });
+    const editAcct = vault.accounts.find((a) => a.id === h.accountId);
+    if (editAcct && Number.isFinite(editAcct.brokerValueBase) && (editAcct.brokerValueBase ?? 0) > 0) {
+      store.updateAccount(editAcct.id, { brokerValueBase: undefined });
+    }
     closeEdit();
     toast(`Updated ${finalSymbol}`);
   };
@@ -1076,6 +1119,61 @@ export function InvestmentsView() {
           )}
         </div>
       </div>
+
+      {/* ==================== OVERRIDE / SLEEVE RECONCILIATION BANNER ==================== */}
+      {(brokerLockedAccounts.length > 0 || subViewAccounts.length > 0) && (
+        <div
+          className="card"
+          role="region"
+          aria-label="Valuation overrides active"
+          style={{
+            marginBottom: 16,
+            padding: '12px 16px',
+            borderColor: 'color-mix(in srgb, var(--warn) 45%, var(--line))',
+            background: 'color-mix(in srgb, var(--warn) 8%, var(--card))',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <div style={{ flex: '1 1 300px', minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)' }}>
+              Static valuation overrides are active
+            </div>
+            <div className="small muted" style={{ marginTop: 3, lineHeight: 1.45 }}>
+              {brokerLockedAccounts.length > 0 && (
+                <span>
+                  {brokerLockedAccounts.length} {brokerLockedAccounts.length === 1 ? 'account is' : 'accounts are'} locked to manual Broker Values ({brokerLockedAccounts.map((a) => a.platformName).join(', ')}).{' '}
+                </span>
+              )}
+              {subViewAccounts.length > 0 && (
+                <span>
+                  {subViewAccounts.length} {subViewAccounts.length === 1 ? 'account is' : 'accounts are'} marked as a duplicate sleeve and excluded from totals ({subViewAccounts.map((a) => a.platformName).join(', ')}).{' '}
+                </span>
+              )}
+              {live.portfolio && (
+                <span>
+                  Live un-locked sum across all accounts: <strong>{fmtDisplay(live.portfolio.totalValueBase)}</strong>.
+                </span>
+              )}
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {brokerLockedAccounts.length > 0 && (
+              <button type="button" className="btn sm" onClick={clearAllBrokerLocks}>
+                Use Live Market Values
+              </button>
+            )}
+            {subViewAccounts.length > 0 && (
+              <button type="button" className="btn ghost sm" onClick={includeAllSubViews}>
+                Include All in Totals
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ==================== 4 TOP KPI CARDS ==================== */}
       <section className="kpi-grid-4" aria-label="Portfolio KPI Summary">
@@ -1585,7 +1683,12 @@ export function InvestmentsView() {
                                 <span className="legend-dot" style={{ background: r.color }} />
                                 <div>
                                   <div style={{ fontWeight: 650 }}>{r.account.platformName}</div>
-                                  <div className="small muted">{r.account.accountType}</div>
+                                  <div className="small muted">
+                                    {r.account.accountType}
+                                    {r.brokerLocked && (
+                                      <span style={{ marginLeft: 6, color: 'var(--warn)', fontWeight: 600 }}>· broker lock</span>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
                             </td>
@@ -1940,10 +2043,33 @@ export function InvestmentsView() {
                                       in reserve
                                     </button>
                                   )}
+                                  {a.isSubView && (
+                                    <button
+                                      type="button"
+                                      className="chip sm"
+                                      style={{ borderColor: 'var(--warn)', color: 'var(--warn)' }}
+                                      title="Excluded from Portfolio & Net Worth totals — click to include"
+                                      onClick={() => {
+                                        store.updateAccount(a.id, { isSubView: undefined });
+                                        toast(`"${a.platformName}" included in totals.`, 'ok');
+                                      }}
+                                    >
+                                      excluded (sleeve) ✕
+                                    </button>
+                                  )}
                                 </div>
                                 <MenuButton
                                   items={[
                                     { label: reserved ? 'Remove from reserve' : 'Add to reserve', icon: ICheck, onClick: () => (reserved ? unReserve(a.id) : toReserve(a.id)) },
+                                    {
+                                      label: a.isSubView ? 'Include in totals' : 'Exclude as sleeve',
+                                      icon: ICheck,
+                                      onClick: () => {
+                                        const nextSub = !a.isSubView;
+                                        store.updateAccount(a.id, { isSubView: nextSub ? true : undefined });
+                                        toast(nextSub ? `"${a.platformName}" excluded as sleeve.` : `"${a.platformName}" included in totals.`, 'ok');
+                                      },
+                                    },
                                     { label: 'Add holding to this account', icon: ICheck, hide: isTarget, onClick: () => { setAccountId(a.id); setManageTab('add'); } },
                                     { label: 'Edit amount put in', icon: IPlus, onClick: () => openDeposit(a.id) },
                                     {
@@ -2262,13 +2388,26 @@ export function InvestmentsView() {
                     </label>
                     <label className="field" style={{ margin: 0 }}>
                       <span>Current broker value (optional)</span>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        value={brokerValueDrafts[a.id] ?? ''}
-                        onChange={(e) => setBrokerValueDrafts((d) => ({ ...d, [a.id]: e.target.value }))}
-                        placeholder="e.g. 46765"
-                      />
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          value={brokerValueDrafts[a.id] ?? ''}
+                          onChange={(e) => setBrokerValueDrafts((d) => ({ ...d, [a.id]: e.target.value }))}
+                          placeholder={liveValue > 0 ? `Live: ${Math.round(liveValue * 100) / 100}` : 'Optional override'}
+                          style={{ flex: 1, minWidth: 0 }}
+                        />
+                        {(brokerValueDrafts[a.id] ?? '').trim() !== '' && (
+                          <button
+                            type="button"
+                            className="btn ghost sm"
+                            onClick={() => setBrokerValueDrafts((d) => ({ ...d, [a.id]: '' }))}
+                            title="Clear manual broker value override and track live quotes"
+                          >
+                            Live
+                          </button>
+                        )}
+                      </div>
                     </label>
                   </div>
                 </div>
