@@ -260,7 +260,7 @@ h1, h2, h3, .font-display { font-family: var(--font-display); }
   width: 100%;
   max-width: 1240px;
   margin: 0 auto;
-  padding: 24px 24px 96px;
+  padding: 16px 14px 96px;
 }
 @media (min-width: 768px) {
   .content { padding: 26px 24px 48px; }
@@ -455,6 +455,7 @@ h1, h2, h3, .font-display { font-family: var(--font-display); }
 @media (min-width: 768px) {
   .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.grid-2 > .card, .grid-12 > .card, .grid-12 > div > .card { margin: 0; }
 
 /* ---------- Rebalancer Simulator Card ---------- */
 .rebalancer-card {
@@ -556,9 +557,9 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
   border-bottom: 1px solid var(--line);
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
 }
-.pf-table-wrap { overflow-x: auto; }
+.pf-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .pf-table {
-  width: 100%; border-collapse: collapse; text-align: left; font-size: 13.5px;
+  width: 100%; min-width: 560px; border-collapse: collapse; text-align: left; font-size: 13.5px;
 }
 .pf-table thead tr {
   background: var(--bg-2);
@@ -1541,9 +1542,16 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
 }
 
 @media (max-width: 480px) {
-  .topbar-inner { padding: 10px 14px; }
-  .content { padding: 14px 12px 92px; }
+  .topbar-inner { padding: 10px 12px; gap: 8px; }
+  .status-pill { font-size: 10.5px; padding: 2px 8px; }
+  .theme-btn { padding: 7px 9px; }
+  .content { padding: 12px 12px 92px; }
   .card { padding: 16px; margin: 10px 0; }
+  .grid-2 > .card, .grid-12 > .card, .grid-12 > div > .card { margin: 0; }
+  .gem-shell { height: calc(100dvh - 148px); border-radius: var(--radius); }
+  .gem-brand-thread { display: none; }
+  .gem-scroll { padding: 14px 12px 10px; }
+  .gem-bottom { padding: 6px 12px 10px; }
   .section-title { margin-top: 24px; }
   .hero-num { font-size: 28px; }
   .kpi { grid-template-columns: 1fr 1fr 1fr; gap: 7px; }
@@ -1558,6 +1566,9 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   .ex-hero { flex-direction: column; }
   .ex-hero-stats { width: 100%; min-width: 0; }
   .ex-num { font-size: 26px; }
+}
+@media (max-width: 420px) {
+  .theme-btn span { display: none; }
 }
 
 @media (display-mode: standalone) {

@@ -1459,7 +1459,7 @@ export function InvestmentsView() {
 
       {/* ==================== MANAGE PORTFOLIO (CLEAN TABBED WORKSPACE) ==================== */}
       <div ref={manageRef}>
-        <div className="row" style={{ margin: '24px 0 12px', flexWrap: 'wrap' }}>
+        <div className="row" style={{ margin: '24px 0 12px', flexWrap: 'wrap', gap: 10 }}>
           <h2 className="section-title" style={{ margin: 0 }}>Manage Portfolio</h2>
           <div className="subtabs" role="tablist" aria-label="Manage portfolio tabs">
             <button type="button" className={manageTab === 'accounts' ? 'on' : ''} onClick={() => setManageTab('accounts')}>

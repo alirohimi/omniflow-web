@@ -443,59 +443,63 @@ export function SettingsView() {
 
           <div className="card" style={{ marginBottom: 0, borderColor: 'color-mix(in srgb, var(--bad) 25%, var(--card-border))' }}>
             <h2 style={{ margin: '0 0 12px', fontSize: 16, color: 'var(--bad)' }}>Danger Zone</h2>
-            <button
-              className={`btn danger sm${eraseArmed ? ' active' : ''}`}
-              disabled={dangerBusy}
-              onClick={() => {
-                if (eraseArmed) {
-                  setEraseArmed(false);
-                  setDangerBusy(true);
-                  setDangerMsg(null);
-                  void store.eraseAll().finally(() => setDangerBusy(false));
-                } else {
-                  setEraseArmed(true);
-                }
-              }}
-              style={eraseArmed ? { background: 'var(--bad)', color: '#fff', borderColor: 'var(--bad)' } : undefined}
-            >
-              {eraseArmed ? 'Tap again to erase everything' : 'Erase all data'}
-            </button>
-            {!eraseArmed && (
-              <div className="small muted" style={{ marginTop: 8 }}>
-                Removes the vault, portfolio, and sync row from this device.
-                No undo.
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' }}>
+              <div>
+                <button
+                  className={`btn danger sm${eraseArmed ? ' active' : ''}`}
+                  disabled={dangerBusy}
+                  onClick={() => {
+                    if (eraseArmed) {
+                      setEraseArmed(false);
+                      setDangerBusy(true);
+                      setDangerMsg(null);
+                      void store.eraseAll().finally(() => setDangerBusy(false));
+                    } else {
+                      setEraseArmed(true);
+                    }
+                  }}
+                  style={eraseArmed ? { background: 'var(--bad)', color: '#fff', borderColor: 'var(--bad)' } : undefined}
+                >
+                  {eraseArmed ? 'Tap again to erase everything' : 'Erase all data'}
+                </button>
+                {!eraseArmed && (
+                  <div className="small muted" style={{ marginTop: 6 }}>
+                    Removes the vault, portfolio, and sync row from this device. No undo.
+                  </div>
+                )}
               </div>
-            )}
 
-            <button
-              className={`btn danger sm${wipeArmed ? ' active' : ''}`}
-              style={{ marginTop: 12 }}
-              disabled={dangerBusy}
-              onClick={() => {
-                if (wipeArmed) {
-                  setWipeArmed(false);
-                  setDangerBusy(true);
-                  setDangerMsg(null);
-                  void store
-                    .wipeVault()
-                    .then(() => setDangerMsg('All data cleared.'))
-                    .catch(() => setDangerMsg('Reset failed — please try again.'))
-                    .finally(() => setDangerBusy(false));
-                } else {
-                  setWipeArmed(true);
-                }
-              }}
-            >
-              {dangerBusy ? 'Clearing data…' : wipeArmed ? 'Tap again to reset all data (stay signed in)' : 'Reset all data'}
-            </button>
-            {!wipeArmed && (
-              <div className="small muted" style={{ marginTop: 8 }}>
-                Wipes accounts, holdings, contributions, budgets, and goals but
-                keeps you signed in. Use this when the portfolio won't empty
-                after deleting accounts.
+              <div>
+                <button
+                  className={`btn danger sm${wipeArmed ? ' active' : ''}`}
+                  disabled={dangerBusy}
+                  onClick={() => {
+                    if (wipeArmed) {
+                      setWipeArmed(false);
+                      setDangerBusy(true);
+                      setDangerMsg(null);
+                      void store
+                        .wipeVault()
+                        .then(() => setDangerMsg('All data cleared.'))
+                        .catch(() => setDangerMsg('Reset failed — please try again.'))
+                        .finally(() => setDangerBusy(false));
+                    } else {
+                      setWipeArmed(true);
+                    }
+                  }}
+                >
+                  {dangerBusy ? 'Clearing data…' : wipeArmed ? 'Tap again to reset all data (stay signed in)' : 'Reset all data'}
+                </button>
+                {!wipeArmed && (
+                  <div className="small muted" style={{ marginTop: 6 }}>
+                    Wipes accounts, holdings, contributions, budgets, and goals but
+                    keeps you signed in. Use this when the portfolio won&apos;t empty
+                    after deleting accounts.
+                  </div>
+                )}
               </div>
-            )}
-            {dangerMsg && <div className="small muted" style={{ marginTop: 10 }}>{dangerMsg}</div>}
+              {dangerMsg && <div className="small muted">{dangerMsg}</div>}
+            </div>
           </div>
         </div>
       </div>
