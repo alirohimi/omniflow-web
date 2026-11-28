@@ -17,6 +17,7 @@ import {
   budgetReport,
   upcomingBills,
   bestStrategy,
+  portfolioPnl,
 } from '../insights';
 import { IPlus, IRefresh, IChevron, ITrend, IWallet } from '../icons';
 import Markdown from '../components/Markdown';
@@ -38,20 +39,21 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
   const liabilities = vault.liabilities ?? [];
   const salary = vault.salary ?? null;
 
+  const pnl = useMemo(
+    () => (live.portfolio ? portfolioPnl(live.portfolio, vault.accounts, vault.contributions ?? []) : null),
+    [live.portfolio, vault.accounts, vault.contributions],
+  );
+
   // Net-worth hero: full assets − liabilities.
   //
-  // The investments term uses live.portfolio.totalValueBase — the SAME
-  // allocation-aware buildPortfolio() math the Portfolio page's hero uses.
-  // This is critical: a naive per-holding valueInBase() loop (the old code)
-  // skipped the allocation scale factor for StashAway-style sleeves, so the
-  // Home "Net Worth" figure undercounted any allocation portfolio. Using the
-  // portfolio summary guarantees Home and Portfolio always reconcile.
+  // The investments term uses the de-duplicated portfolioPnl() sum (excludes
+  // isSubView sleeve accounts + respects brokerValueBase) — the EXACT same
+  // total the Portfolio page displays, so Home and Portfolio always match 1:1.
   const nw = useMemo(
     () => {
-      // Allocation-aware investment value (sleeves scale by liveTicker/ref).
-      // buildPortfolio already applies FX + the allocation scale factor, so this
-      // reconciles 1:1 with the Portfolio page's hero.
-      const investments = live.portfolio?.totalValueBase ?? 0;
+      const investments = pnl
+        ? pnl.accounts.filter((l) => !l.account.isSubView).reduce((s, l) => s + l.valueBase, 0)
+        : (live.portfolio?.totalValueBase ?? 0);
       const assetsSum = (vault.assets ?? []).reduce(
         (s, a) => s + (Number.isFinite(a.value) ? a.value : 0),
         0,
@@ -68,7 +70,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
         hasData: vault.holdings.length > 0 || (vault.assets?.length ?? 0) > 0 || liabilities.length > 0,
       };
     },
-    [vault, live.portfolio, base, liabilities],
+    [vault, pnl, live.portfolio, base, liabilities],
   );
 
   // K1 — cash-flow forecast: months-until-broke + 6-month projected balances.
@@ -139,7 +141,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
       .reduce((s, e) => s + e.baseAmount, 0);
   }, [vault.expenses]);
 
-  const ret = live.portfolio?.totalReturnPct ?? null;
+  const ret = pnl?.totalReturnPct ?? live.portfolio?.totalReturnPct ?? null;
   const pacePct = projected > 0 ? Math.min(100, (spentThisMonth / projected) * 100) : 0;
 
   // Portfolio meta line: only surface live/cached/uncounted counts when there

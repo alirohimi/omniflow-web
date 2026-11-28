@@ -346,7 +346,7 @@ export function InvestmentsView() {
     () => emergencyRows.reduce((s, r) => s + r.valueBase, 0),
     [emergencyRows],
   );
-  const emergencyRatioBase = emergencyTotalBase > 0 ? emergencyTotalBase : emRes.reserve;
+  const emergencyRatioBase = emRes.reserve;
   const splitDenom = investTotalBase + emergencyRatioBase;
   const investSharePct = splitDenom > 0 ? (investTotalBase / splitDenom) * 100 : 0;
   const emergencySharePct = splitDenom > 0 ? 100 - investSharePct : 0;
