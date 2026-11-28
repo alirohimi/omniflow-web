@@ -74,6 +74,7 @@ export function SettingsView() {
   // A key already sits in the platform-default row; show it masked so the
   // admin does not re-type it and can read the active model.
   const [defKeyMasked, setDefKeyMasked] = useState(false);
+  const [defKeyVisible, setDefKeyVisible] = useState(false);
   const [defBusy, setDefBusy] = useState(false);
   // "Test key" probe — pings the active LLM config (typed values, or the
   // stored key when the field is left blank) with a one-token call so the
@@ -505,136 +506,240 @@ export function SettingsView() {
       </div>
 
       {store.isAdminUser && auth.cloudAvailable && auth.user && (
-        <>
-          <h2 className="section-title">Admin - AI model control</h2>
-          <div className="card">
-            <p className="muted small">
-              You are an administrator ({auth.user.email}). This is the ONE AI
-              model for the whole app. Every user - including you - runs on it.
-              There is no per-user key or model override; set it once here and
-              it applies to everyone. Clearing it sends everyone back to the
-              free on-device rule engine.
-            </p>
+        <section style={{ marginTop: 28 }} aria-label="Admin AI model control">
+          <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <div className="page-badge" style={{ marginBottom: 6 }}>
+                <span className="dot" /> Admin Console
+              </div>
+              <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>AI Model Control</h2>
+              <p className="small muted" style={{ margin: '4px 0 0' }}>
+                Shared platform AI engine for all users ({auth.user.email}). Clearing it falls back to free on-device rules.
+              </p>
+            </div>
+            <span className={`chip sm${store.defaultLlm && store.defaultLlm.provider !== 'none' ? ' ok' : ''}`}>
+              {store.defaultLlm && store.defaultLlm.provider !== 'none'
+                ? `Active: ${store.defaultLlm.provider}${store.defaultLlm.model ? ` · ${store.defaultLlm.model}` : ''}`
+                : 'On-Device Rules (free)'}
+            </span>
+          </div>
 
-            {/* ---- Single platform-default LLM (the only AI config) ---- */}
-            <div className="list" style={{ marginBottom: 10 }}>
+          <div className="grid-2" style={{ alignItems: 'start' }}>
+            {/* Left: Provider, API Key, Gemini/Model Presets, Save & Test */}
+            <div className="card">
+              <div className="row" style={{ marginBottom: 12 }}>
+                <h3 style={{ margin: 0, fontSize: 16 }}>Platform AI Provider</h3>
+                {defKeyMasked && defProvider !== 'none' && (
+                  <span className="chip sm ok">Key Stored · …{store.defaultLlm?.key_finger ?? ''}</span>
+                )}
+              </div>
+
               <label className="field"><span>Provider</span>
                 <ThemedSelect
                   value={defProvider}
-                  onChange={(v: string) => setDefProvider(v as LLMProvider)}
+                  onChange={(v: string) => {
+                    const next = v as LLMProvider;
+                    setDefProvider(next);
+                    setTestResult(null);
+                    if (next === 'gemini' && !defModel.startsWith('gemini-')) setDefModel('gemini-2.5-flash');
+                    else if (next === 'openai' && !defModel.startsWith('gpt-')) setDefModel('gpt-4o-mini');
+                    else if (next === 'anthropic' && !defModel.startsWith('claude-')) setDefModel('claude-sonnet-4-20250514');
+                    else if (next === 'adacode' && !defModel.startsWith('adacode-')) setDefModel('adacode-3.0-flash');
+                  }}
                   options={[
                     { value: 'none', label: 'None (on-device rules)' },
+                    { value: 'gemini', label: 'Google Gemini API (AI Studio)' },
                     { value: 'openai', label: 'OpenAI' },
                     { value: 'anthropic', label: 'Anthropic' },
-                    { value: 'gemini', label: 'Gemini' },
                     { value: 'adacode', label: 'adaCode' },
                   ]}
                   aria-label="LLM provider"
                 />
               </label>
+
               {defProvider !== 'none' && (
                 <>
                   <label className="field">
-                    <span>API key</span>
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                      <input type="password" value={defKey} onChange={(e) => setDefKey(e.target.value)}
-                        placeholder={defKeyMasked ? 'already stored - leave blank to keep it' : 'sk-…'} autoComplete="off"
-                        style={{ flex: 1 }} />
-                      {defKeyMasked && (
-                        <span className="badge" style={{ background: 'var(--ok, #2e7d32)', color: '#fff' }}>stored</span>
-                      )}
+                    <span>
+                      {defProvider === 'gemini' ? 'Gemini API Key (AI Studio)' : 'API Key'}
+                    </span>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <input
+                        type={defKeyVisible ? 'text' : 'password'}
+                        value={defKey}
+                        onChange={(e) => setDefKey(e.target.value)}
+                        placeholder={
+                          defKeyMasked
+                            ? 'Already stored — leave blank to keep'
+                            : defProvider === 'gemini'
+                              ? 'AIza… or AQ…'
+                              : defProvider === 'anthropic'
+                                ? 'sk-ant-…'
+                                : 'sk-…'
+                        }
+                        autoComplete="off"
+                        style={{ flex: 1, minWidth: 0 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        onClick={() => setDefKeyVisible((v) => !v)}
+                        style={{ flex: 'none' }}
+                      >
+                        {defKeyVisible ? 'Hide' : 'Show'}
+                      </button>
                     </div>
                   </label>
-                  <label className="field"><span>Model (optional)</span>
-                    <input value={defModel} onChange={(e) => setDefModel(e.target.value)} placeholder="e.g. adacode-3.0-flash" />
+
+                  <label className="field"><span>Model</span>
+                    <input
+                      value={defModel}
+                      onChange={(e) => setDefModel(e.target.value)}
+                      placeholder={
+                        defProvider === 'gemini'
+                          ? 'gemini-2.5-flash'
+                          : defProvider === 'openai'
+                            ? 'gpt-4o-mini'
+                            : defProvider === 'anthropic'
+                              ? 'claude-sonnet-4-20250514'
+                              : 'adacode-3.0-flash'
+                      }
+                    />
                   </label>
+
+                  {(() => {
+                    const presets: Record<string, { id: string; label: string }[]> = {
+                      gemini: [
+                        { id: 'gemini-2.5-flash', label: '2.5 Flash (Recommended)' },
+                        { id: 'gemini-2.5-pro', label: '2.5 Pro' },
+                        { id: 'gemini-2.0-flash', label: '2.0 Flash' },
+                      ],
+                      openai: [
+                        { id: 'gpt-4o-mini', label: 'gpt-4o-mini' },
+                        { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' },
+                        { id: 'gpt-4o', label: 'gpt-4o' },
+                      ],
+                      anthropic: [
+                        { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+                        { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku' },
+                      ],
+                      adacode: [
+                        { id: 'adacode-3.0-flash', label: 'adacode-3.0-flash' },
+                      ],
+                    };
+                    const list = presets[defProvider] ?? [];
+                    if (list.length === 0) return null;
+                    return (
+                      <div className="preset-chips" style={{ marginTop: 8 }}>
+                        {list.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className={`preset-btn${defModel.trim() === p.id ? ' on' : ''}`}
+                            onClick={() => setDefModel(p.id)}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </>
               )}
-              <div className="row">
+
+              <div className="row" style={{ marginTop: 14, gap: 8, flexWrap: 'wrap' }}>
                 <button
                   className="btn sm"
+                  style={{ flex: 1 }}
                   disabled={defBusy || (defProvider !== 'none' && !defKey.trim() && !defKeyMasked)}
                   onClick={() => void saveDefaultLlm()}
                 >
-                  {defBusy ? 'Saving…' : defProvider === 'none' ? 'Clear AI model' : 'Save AI model'}
+                  {defBusy ? 'Saving…' : defProvider === 'none' ? 'Clear AI Model' : 'Save AI Model'}
                 </button>
-                {defProvider !== 'none' && !defKey.trim() && defKeyMasked && (
-                  <span className="muted small">Key stays as-is (use the field above to rotate it).</span>
-                )}
                 {defProvider !== 'none' && (
                   <button
                     className="btn ghost sm"
                     disabled={testing || (!defKey.trim() && !defKeyMasked)}
                     onClick={() => void runKeyTest()}
                   >
-                    {testing ? 'Testing…' : 'Test key'}
+                    {testing ? 'Testing…' : 'Test Connection'}
                   </button>
                 )}
               </div>
-              {testResult && (
-                <p className="small" style={{ color: testResult.ok ? 'var(--ok, #2e7d32)' : 'var(--bad, #d33)' }}>
-                  {testResult.ok
-                    ? 'Key works — the AI advisor will answer with the LLM.'
-                    : `Key check failed: ${testResult.detail}`}
-                </p>
-              )}
-            </div>
-            <p className="muted small">
-              Currently: {store.defaultLlm && store.defaultLlm.provider !== 'none'
-                ? store.defaultLlm.provider + (store.defaultLlm.model ? ' (' + store.defaultLlm.model + ')' : '') + ' · key …' + store.defaultLlm.key_finger
-                : 'no AI model - everyone uses the free on-device rule engine'}
-            </p>
 
-            {/* ---- Member directory (read-only) ---- */}
-            <div className="list">
-              <div className="row" style={{ fontWeight: 600 }}>
-                <span className="grow">Registered users</span>
-                <span className="muted small">{members.length}</span>
-              </div>
-              {members.map((m) => {
-                const isThisAdmin = adminIds.includes(m.user_id);
-                const isSelf = m.user_id === myUserId;
-                return (
-                  <div key={m.user_id} className="row">
-                    <div className="grow">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span>{m.display_name || m.email}</span>
-                        {isThisAdmin && <span className="badge">admin</span>}
-                        {isSelf && <span className="badge">you</span>}
-                      </div>
-                      <div className="muted small">{m.email} · on the shared AI model</div>
+              {(testResult || adminMsg) && (
+                <div
+                  className="subpanel"
+                  style={{
+                    marginTop: 12,
+                    borderColor: testResult
+                      ? (testResult.ok ? 'var(--good)' : 'var(--bad)')
+                      : 'var(--line)',
+                  }}
+                >
+                  {testResult && (
+                    <div
+                      className="small"
+                      style={{
+                        color: testResult.ok ? 'var(--good)' : 'var(--bad)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {testResult.ok
+                        ? 'Connection verified — AI Coach & auto-categorizer are ready.'
+                        : `Connection failed: ${testResult.detail}`}
                     </div>
-                  </div>
-                );
-              })}
-              {members.length === 0 && (
-                <p className="muted small">No members registered yet.</p>
+                  )}
+                  {adminMsg && (
+                    <div className="small muted" style={{ marginTop: testResult ? 6 : 0 }}>
+                      {adminMsg}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
-            {/* ---- Vault sync state (visibility into what each user uploaded) ---- */}
-            {vaultSync.length > 0 && (
-              <>
-                <h3 className="section-title" style={{ marginTop: 14 }}>Vault sync</h3>
-                <div className="list">
-                  {vaultSync.map((v) => {
-                    const m = members.find((x) => x.user_id === v.user_id);
+            {/* Right: Registered Users & Vault Sync */}
+            <div className="card">
+              <div className="row" style={{ marginBottom: 12 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>Users &amp; Vault Sync</h3>
+                  <div className="small muted">{members.length} registered {members.length === 1 ? 'account' : 'accounts'}</div>
+                </div>
+                <button type="button" className="btn ghost sm" onClick={() => void refreshAdmin()}>
+                  Refresh
+                </button>
+              </div>
+
+              {members.length === 0 ? (
+                <div className="empty">No members registered yet.</div>
+              ) : (
+                <div className="list" style={{ marginTop: 0 }}>
+                  {members.map((m) => {
+                    const isThisAdmin = adminIds.includes(m.user_id);
+                    const isSelf = m.user_id === myUserId;
+                    const syncRow = vaultSync.find((v) => v.user_id === m.user_id);
                     return (
-                      <div key={v.user_id} className="row">
-                        <span className="grow">{m?.display_name || m?.email || v.user_id.slice(0, 8)}</span>
-                        <span className="muted small">
-                          synced {new Date(v.updated_at).toLocaleString()}
-                        </span>
+                      <div key={m.user_id} className="item">
+                        <div className="grow" style={{ minWidth: 0 }}>
+                          <div className="title" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span>{m.display_name || m.email}</span>
+                            {isThisAdmin && <span className="chip sm ok">admin</span>}
+                            {isSelf && <span className="chip sm">you</span>}
+                          </div>
+                          <div className="meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {m.email}
+                            {syncRow ? ` · synced ${new Date(syncRow.updated_at).toLocaleDateString()}` : ' · no vault yet'}
+                          </div>
+                        </div>
                       </div>
                     );
                   })}
                 </div>
-              </>
-            )}
-
-            {adminMsg && <div className="small muted" style={{ marginTop: 10 }}>{adminMsg}</div>}
+              )}
+            </div>
           </div>
-        </>
+        </section>
       )}
     </>
   );

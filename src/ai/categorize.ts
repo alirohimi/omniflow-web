@@ -224,7 +224,7 @@ export async function callLLM(
     // preflight from a static origin explicitly allows this header.
     // Default model tracks the current API recommendation; override via
     // prefs.llmModel if a different model is wanted.
-    const model = cfg.model ?? 'gemini-3.8-flash';
+    const model = cfg.model?.trim() || 'gemini-3.8-flash';
     const url =
       'https://generativelanguage.googleapis.com/v1beta/models/' +
       encodeURIComponent(model) + ':generateContent';
