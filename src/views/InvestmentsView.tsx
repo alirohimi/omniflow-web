@@ -17,7 +17,7 @@ import { AutoInvestPanel, ContributionPanel } from './AutoInvestPanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
 import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
-import { portfolioPnl, computeEmergency } from '../insights';
+import { computeCapitalDeployment, computeEmergency, portfolioPnl } from '../insights';
 import { calibrateRoboSleeves, valueInBase } from '../ai/portfolio';
 import type { AccountLine } from '../ai/portfolio';
 import { CURRENCIES, currencyInfo, EMERGENCY_DEFAULT, FAMED_STRATEGIES, formatMoney } from '../domain/enums';
@@ -107,10 +107,9 @@ export function InvestmentsView() {
   const [selectedSlice, setSelectedSlice] = useState<string | null>(null);
   const [manageTab, setManageTab] = useState<'accounts' | 'add' | 'tools'>('accounts');
 
-  // Rebalancer simulator
+  // Rebalancer simulator (aligned with active Target Strategy & assets)
   const [deployEnabled, setDeployEnabled] = useState(false);
   const [newCapitalStr, setNewCapitalStr] = useState('5000');
-  const [targetPrimaryPct, setTargetPrimaryPct] = useState(85);
   const newCapitalBase = useMemo(() => {
     const n = parseFloat(newCapitalStr);
     return Number.isFinite(n) && n > 0 ? n : 0;
@@ -316,41 +315,82 @@ export function InvestmentsView() {
 
   const investRows = useMemo(() => accountRows.filter((r) => !r.isEmergency), [accountRows]);
   const emergencyRows = useMemo(() => accountRows.filter((r) => r.isEmergency), [accountRows]);
+  const emergencyAccountIds = useMemo(
+    () => new Set(emergencyRows.map((r) => r.account.id)),
+    [emergencyRows],
+  );
+  const subViewAccountIds = useMemo(
+    () => new Set(subViewAccounts.map((a) => a.id)),
+    [subViewAccounts],
+  );
 
-  // Rebalancer plan between the top 2 investment accounts (or classes)
+  // Active target allocation weights (shared across Rebalancer, Target Strategy & Coach)
+  const activeStrategyKey = vault.prefs.coachStrategy ?? '60-40';
+  const activeStrategyMeta = FAMED_STRATEGIES[activeStrategyKey as keyof typeof FAMED_STRATEGIES] ?? null;
+  const activeTargetWeights = useMemo<Record<string, number>>(() => {
+    if (activeStrategyKey === 'custom') {
+      const clean: Record<string, number> = {};
+      for (const [cls, w] of Object.entries(vault.prefs.targetAllocation ?? {})) {
+        if (typeof w === 'number' && Number.isFinite(w) && w > 0) clean[cls] = w;
+      }
+      return clean;
+    }
+    return activeStrategyMeta ? { ...activeStrategyMeta.allocation } : {};
+  }, [activeStrategyKey, activeStrategyMeta, vault.prefs.targetAllocation]);
+
+  // Multi-asset fresh-capital rebalancer aligned with Target Strategy (e.g. 80/15/5 across CSPX, GLD, BTC)
   const rebalancerPlan = useMemo(() => {
-    const sorted = [...investRows].sort((a, b) => b.valueBase - a.valueBase);
-    const primary = sorted[0] ?? null;
-    const secondary = sorted[1] ?? null;
-    if (!primary || !secondary) return null;
-    const pVal = primary.valueBase;
-    const sVal = secondary.valueBase;
-    const postTotal = pVal + sVal + newCapitalBase;
-    const targetP = (targetPrimaryPct / 100) * postTotal;
-    let addPrimary = Math.max(0, Math.min(newCapitalBase, targetP - pVal));
-    let addSecondary = Math.max(0, newCapitalBase - addPrimary);
-    return {
-      primary,
-      secondary,
-      addPrimary,
-      addSecondary,
-      postPrimary: pVal + addPrimary,
-      postSecondary: sVal + addSecondary,
-      postTotal,
-      postPrimaryPct: postTotal > 0 ? ((pVal + addPrimary) / postTotal) * 100 : 0,
-      postSecondaryPct: postTotal > 0 ? ((sVal + addSecondary) / postTotal) * 100 : 0,
-    };
-  }, [investRows, newCapitalBase, targetPrimaryPct]);
+    if (investRows.length === 0) return null;
+    const inputs: Array<{
+      id: string;
+      accountId: string;
+      accountName: string;
+      symbol: string;
+      assetClass: string;
+      valueBase: number;
+    }> = [];
+    for (const r of investRows) {
+      const accHoldings = vault.holdings.filter((h) => h.accountId === r.account.id);
+      if (accHoldings.length === 0) continue;
+      const line = accLines.get(r.account.id);
+      const rawPerHolding = accHoldings.map((h) => {
+        const found = line?.lines.find((x) => x.holding.id === h.id);
+        if (found) return found.ok ? found.valueBase : 0;
+        const q = live.quotes[h.symbol];
+        const rBase = live.fx ? fxService.toBase(1, h.holdingCurrency, live.fx) : (h.holdingCurrency === base ? 1 : 0);
+        const res = valueInBase(h, q, base, (c) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0) || rBase);
+        return res.ok ? res.valueBase : 0;
+      });
+      const rawSum = rawPerHolding.reduce((s, v) => s + v, 0);
+      const scale = rawSum > 0 && r.valueBase > 0 ? r.valueBase / rawSum : 1;
+      accHoldings.forEach((h, i) => {
+        inputs.push({
+          id: h.id,
+          accountId: r.account.id,
+          accountName: r.account.platformName,
+          symbol: h.symbol,
+          assetClass: h.assetClass,
+          valueBase: rawPerHolding[i] * scale,
+        });
+      });
+    }
+    return computeCapitalDeployment(inputs, activeTargetWeights, newCapitalBase);
+  }, [investRows, vault.holdings, accLines, live.quotes, live.fx, base, activeTargetWeights, newCapitalBase]);
 
   const deployDeltaFor = (accId: string): number => {
     if (!deployEnabled || !rebalancerPlan) return 0;
-    if (accId === rebalancerPlan.primary.account.id) return rebalancerPlan.addPrimary;
-    if (accId === rebalancerPlan.secondary.account.id) return rebalancerPlan.addSecondary;
-    return 0;
+    return rebalancerPlan.addByAccount[accId] ?? 0;
+  };
+  const deployDeltaForHolding = (holdingId: string): number => {
+    if (!deployEnabled || !rebalancerPlan) return 0;
+    return rebalancerPlan.addByHolding[holdingId] ?? 0;
   };
 
   // Totals (include simulated new capital when switch is ON)
-  const simAddTotal = deployEnabled && rebalancerPlan ? newCapitalBase : 0;
+  const simAddTotal =
+    deployEnabled && rebalancerPlan
+      ? Object.values(rebalancerPlan.addByAccount).reduce((s, v) => s + v, 0)
+      : 0;
   const totalCurrentBase = useMemo(
     () => accountRows.reduce((s, r) => s + r.valueBase, 0) + simAddTotal,
     [accountRows, simAddTotal],
@@ -383,10 +423,6 @@ export function InvestmentsView() {
     () => (excludeReserve ? investRows : accountRows),
     [excludeReserve, investRows, accountRows],
   );
-  const emergencyAccountIds = useMemo(
-    () => new Set(emergencyRows.map((r) => r.account.id)),
-    [emergencyRows],
-  );
 
   // Allocation-aware holding value lookup (respects StashAway calibrated sleeves).
   const holdingValueBase = (h: InvestmentHolding): number => {
@@ -404,8 +440,8 @@ export function InvestmentsView() {
     const byCls: Record<string, number> = {};
     let total = 0;
     for (const h of vault.holdings) {
-      if (emergencyAccountIds.has(h.accountId)) continue;
-      const v = holdingValueBase(h);
+      if (emergencyAccountIds.has(h.accountId) || subViewAccountIds.has(h.accountId)) continue;
+      const v = holdingValueBase(h) + deployDeltaForHolding(h.id);
       if (v <= 0) continue;
       byCls[h.assetClass] = (byCls[h.assetClass] ?? 0) + v;
       total += v;
@@ -420,9 +456,9 @@ export function InvestmentsView() {
       }
       return ((byCls[c] ?? 0) / total) * 100;
     };
-    return { total, pct };
+    return { total, pct, byCls };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vault.holdings, emergencyAccountIds, accLines, live.quotes, live.fx, base]);
+  }, [vault.holdings, emergencyAccountIds, subViewAccountIds, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan]);
 
   const pieSlices = useMemo<PieSlice[]>(() => {
     if (activePie === 'account') {
@@ -435,22 +471,22 @@ export function InvestmentsView() {
         }))
         .filter((s) => s.valueBase > 0);
     }
-    const filteredHoldings = excludeReserve
-      ? vault.holdings.filter((h) => !emergencyAccountIds.has(h.accountId))
-      : vault.holdings;
+    const filteredHoldings = vault.holdings.filter(
+      (h) => !subViewAccountIds.has(h.accountId) && (!excludeReserve || !emergencyAccountIds.has(h.accountId)),
+    );
     if (activePie === 'holding') {
       return filteredHoldings
         .map((h) => ({
           key: h.id,
           label: h.symbol,
-          valueBase: holdingValueBase(h),
+          valueBase: holdingValueBase(h) + deployDeltaForHolding(h.id),
           color: colorForClass(h.assetClass, 0),
         }))
         .filter((s) => s.valueBase > 0);
     }
     const byClass = new Map<string, { valueBase: number; sub: { label: string; valueBase: number }[] }>();
     for (const h of filteredHoldings) {
-      const v = holdingValueBase(h);
+      const v = holdingValueBase(h) + deployDeltaForHolding(h.id);
       const row = byClass.get(h.assetClass) ?? { valueBase: 0, sub: [] };
       row.valueBase += v;
       row.sub.push({ label: h.symbol, valueBase: v });
@@ -466,7 +502,7 @@ export function InvestmentsView() {
         sub: v.sub,
       }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activePie, excludeReserve, visibleAccountRows, emergencyAccountIds, vault.holdings, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan]);
+  }, [activePie, excludeReserve, visibleAccountRows, emergencyAccountIds, subViewAccountIds, vault.holdings, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan]);
 
   const totalPieValue = useMemo(() => pieSlices.reduce((s, x) => s + x.valueBase, 0), [pieSlices]);
 
@@ -1235,40 +1271,82 @@ export function InvestmentsView() {
       </section>
 
       {/* ==================== CAPITAL DEPLOYMENT REBALANCER ==================== */}
-      {rebalancerPlan && (
-        <section className="rebalancer-card" aria-label="New Investment Rebalancer">
-          <div className="rebalancer-bar" />
-          <div className="rebalancer-head">
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>New Investment Rebalancer</h2>
-                <span className={`kpi-tag`}>{deployEnabled ? 'Simulation Active' : 'Preview Only'}</span>
-              </div>
-              <p className="small muted" style={{ margin: '4px 0 0' }}>
-                Split fresh capital between <strong>{rebalancerPlan.primary.account.platformName}</strong> and{' '}
-                <strong>{rebalancerPlan.secondary.account.platformName}</strong> toward your target ratio.
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={deployEnabled}
-              className="switch-pill"
-              onClick={() => setDeployEnabled((v) => !v)}
-            >
-              <div>
-                <div style={{ fontSize: 12.5, fontWeight: 700 }}>Simulate Deploying Capital</div>
-                <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                  {deployEnabled ? `ON — Previewing +${formatMoney(newCapitalBase, base)}` : 'OFF — Showing current snapshot'}
-                </div>
-              </div>
-              <span className="switch-track"><span className="switch-thumb" /></span>
-            </button>
-          </div>
+      {investRows.length > 0 && (() => {
+        const hasEq = actualClassMix.pct('equity') > 0;
+        const hasGold = (actualClassMix.byCls['gold'] ?? 0) > 0;
+        const hasCrypto = (actualClassMix.byCls['crypto'] ?? 0) > 0;
+        const hasBond = (actualClassMix.byCls['bond'] ?? 0) > 0;
+        const suggest80155 = activeStrategyKey === '60-40' && hasEq && hasGold && hasCrypto && !hasBond;
+        const activeStratLabel = activeStrategyKey === 'custom'
+          ? 'My Own Targets'
+          : (activeStrategyMeta?.name ?? 'Target Strategy');
 
-          <div className="rebalancer-body">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div className="grid-2">
+        return (
+          <section className="rebalancer-card" aria-label="New Investment Rebalancer">
+            <div className="rebalancer-bar" />
+            <div className="rebalancer-head">
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>New Investment Rebalancer</h2>
+                  <span className="kpi-tag">{deployEnabled && rebalancerPlan ? 'Simulation Active' : 'Preview Only'}</span>
+                </div>
+                <p className="small muted" style={{ margin: '4px 0 0' }}>
+                  Allocates fresh capital toward <strong>{activeStratLabel}</strong> across your investment assets &amp; accounts.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={deployEnabled && !!rebalancerPlan}
+                className="switch-pill"
+                disabled={!rebalancerPlan}
+                onClick={() => setDeployEnabled((v) => !v)}
+              >
+                <div>
+                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>Simulate Deploying Capital</div>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    {deployEnabled && rebalancerPlan
+                      ? `ON — Previewing +${fmtDisplay(rebalancerPlan.totalAddBase)}`
+                      : 'OFF — Showing current snapshot'}
+                  </div>
+                </div>
+                <span className="switch-track"><span className="switch-thumb" /></span>
+              </button>
+            </div>
+
+            {suggest80155 && (
+              <div
+                className="subpanel"
+                style={{
+                  marginBottom: 14,
+                  padding: '10px 14px',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  borderColor: 'color-mix(in srgb, var(--accent) 45%, var(--line))',
+                  background: 'var(--accent-soft)',
+                }}
+              >
+                <span className="small">
+                  Detected Equities + Gold + Crypto in your portfolio, while Target Strategy is still <strong>60/40</strong>.
+                </span>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    store.setPrefs({ coachStrategy: '80-15-5' });
+                    toast('Aligned Rebalancer & Target Strategy to 80/15/5 (Equities · Gold · Crypto).', 'ok');
+                  }}
+                >
+                  Align to 80/15/5
+                </button>
+              </div>
+            )}
+
+            <div className="rebalancer-body">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div className="subpanel">
                   <label className="small muted" style={{ fontWeight: 700, display: 'block', marginBottom: 6 }}>
                     NEW CAPITAL ({base})
@@ -1282,102 +1360,119 @@ export function InvestmentsView() {
                     aria-label="New capital to deploy"
                   />
                 </div>
-                <div className="subpanel">
-                  <span className="small muted" style={{ fontWeight: 700, display: 'block', marginBottom: 6 }}>
-                    TARGET SPLIT
-                  </span>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <div>
-                      <span style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700, display: 'block' }}>
-                        {rebalancerPlan.primary.account.platformName}
-                      </span>
-                      <span className="font-display" style={{ fontSize: 20, fontWeight: 800, color: 'var(--accent)' }}>
-                        {targetPrimaryPct.toFixed(0)}%
-                      </span>
-                    </div>
-                    <span className="muted">/</span>
-                    <div style={{ textAlign: 'right' }}>
-                      <span style={{ fontSize: 11, color: '#f59e0b', fontWeight: 700, display: 'block' }}>
-                        {rebalancerPlan.secondary.account.platformName}
-                      </span>
-                      <span className="font-display" style={{ fontSize: 20, fontWeight: 800, color: '#f59e0b' }}>
-                        {(100 - targetPrimaryPct).toFixed(0)}%
-                      </span>
-                    </div>
+
+                <div>
+                  <div className="row small" style={{ marginBottom: 8 }}>
+                    <span className="muted" style={{ fontWeight: 700 }}>TARGET STRATEGY</span>
+                    <strong style={{ color: 'var(--accent)' }}>{activeStratLabel}</strong>
+                  </div>
+                  <div className="preset-chips">
+                    {[
+                      { label: '80/15/5 (Eq · Gold · BTC)', k: '80-15-5' },
+                      { label: 'Crypto Tilt (85/10/5)', k: 'crypto-tilt' },
+                      { label: 'All-Equity (90/10)', k: 'all-equity' },
+                      { label: '60/40 Balanced', k: '60-40' },
+                      { label: 'My Own Targets', k: 'custom' },
+                    ].map((p) => (
+                      <button
+                        key={p.k}
+                        type="button"
+                        className={`preset-btn${activeStrategyKey === p.k ? ' on' : ''}`}
+                        onClick={() => store.setPrefs({ coachStrategy: p.k })}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
+
+                {rebalancerPlan && rebalancerPlan.buckets.length > 0 && (
+                  <div className="subpanel" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <span className="small muted" style={{ fontWeight: 700 }}>ALLOCATION PLAN BY TARGET CLASS</span>
+                    {rebalancerPlan.buckets.map((b, i) => {
+                      const col = BUCKET_PALETTE[i % BUCKET_PALETTE.length];
+                      const syms = b.holdings.map((h) => h.symbol).filter((v, idx, arr) => arr.indexOf(v) === idx);
+                      return (
+                        <div key={b.key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                          <div className="row" style={{ gap: 8 }}>
+                            <span style={{ fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <span className="legend-dot" style={{ background: col }} />
+                              {CLASS_LABEL[b.key] ?? b.key}
+                              {syms.length > 0 && (
+                                <span className="muted" style={{ fontWeight: 500 }}>({syms.join(', ')})</span>
+                              )}
+                            </span>
+                            <span className="font-display" style={{ fontSize: 13.5, fontWeight: 800, color: b.addBase > 0 ? col : 'var(--muted)' }}>
+                              {b.addBase > 0 ? `+${fmtDisplay(b.addBase)}` : fmtDisplay(0)}
+                            </span>
+                          </div>
+                          <div className="small muted" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                            <span>
+                              Target {b.targetPct.toFixed(0)}% · Now {b.currentPct.toFixed(1)}%
+                              {newCapitalBase > 0 ? ` → Post ${b.postPct.toFixed(1)}%` : ''}
+                            </span>
+                            <span>
+                              {b.holdings.length === 0 ? 'No holding mapped' : `New ${fmtDisplay(b.postBase)}`}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              <div>
-                <div className="row small" style={{ marginBottom: 6 }}>
-                  <span className="muted">Target {rebalancerPlan.primary.account.platformName} Share</span>
-                  <strong style={{ color: 'var(--accent)' }}>{targetPrimaryPct}% / {100 - targetPrimaryPct}%</strong>
+              {rebalancerPlan ? (
+                <div className="grid-2" style={{ alignContent: 'start' }}>
+                  {rebalancerPlan.byAccount.map((acc, idx) => {
+                    const accentCol = idx === 0 ? 'var(--accent)' : idx === 1 ? 'var(--warn)' : 'var(--good)';
+                    const softBg = idx === 0 ? 'var(--accent-soft)' : idx === 1 ? 'var(--warn-soft)' : 'var(--surface-2)';
+                    const activeItems = acc.items.filter((it) => it.addBase > 0.005 || acc.items.length > 0);
+                    return (
+                      <div
+                        key={acc.accountId}
+                        className="subpanel"
+                        style={{
+                          borderColor: `color-mix(in srgb, ${accentCol} 35%, var(--line))`,
+                          background: softBg,
+                        }}
+                      >
+                        <div className="row">
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: accentCol }}>
+                            Add to {acc.accountName}
+                          </span>
+                          <span className="chip sm">
+                            {newCapitalBase > 0 ? `${((acc.addBase / newCapitalBase) * 100).toFixed(1)}%` : '0%'}
+                          </span>
+                        </div>
+                        <div className="font-display" style={{ fontSize: 24, fontWeight: 800, marginTop: 8, color: accentCol }}>
+                          {fmtDisplay(acc.addBase)}
+                        </div>
+                        {activeItems.length > 0 && (
+                          <div className="small" style={{ marginTop: 6, color: 'var(--text-2)', lineHeight: 1.4 }}>
+                            {activeItems.map((it) => `${it.symbol}: ${fmtDisplay(it.addBase)}`).join(' · ')}
+                          </div>
+                        )}
+                        <div className="small muted" style={{ marginTop: 4 }}>
+                          New Value: {fmtDisplay(acc.postBase)} ({acc.postPct.toFixed(1)}%)
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <input
-                  type="range"
-                  min={50}
-                  max={95}
-                  step={1}
-                  value={targetPrimaryPct}
-                  onChange={(e) => setTargetPrimaryPct(Number(e.target.value))}
-                  className="custom-slider"
-                  aria-label="Target allocation split"
-                />
-              </div>
-
-              <div className="preset-chips">
-                {[
-                  { label: '85% / 15% (Recommended)', v: 85 },
-                  { label: '80% / 20% (Growth)', v: 80 },
-                  { label: '90% / 10% (Conservative)', v: 90 },
-                  { label: '70% / 30% (Balanced)', v: 70 },
-                ].map((p) => (
-                  <button
-                    key={p.v}
-                    type="button"
-                    className={`preset-btn${targetPrimaryPct === p.v ? ' on' : ''}`}
-                    onClick={() => setTargetPrimaryPct(p.v)}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
+              ) : (
+                <div className="subpanel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 140 }}>
+                  <div className="small muted" style={{ textAlign: 'center' }}>
+                    {activeStrategyKey === 'custom'
+                      ? 'Set your % weights in Target Strategy below (e.g. 80% Equities, 15% Gold, 5% Crypto) to compute your deposit split.'
+                      : 'Select a target strategy preset on the left to calculate your deposit split.'}
+                  </div>
+                </div>
+              )}
             </div>
-
-            <div className="grid-2" style={{ alignContent: 'start' }}>
-              <div className="subpanel" style={{ borderColor: 'color-mix(in srgb, var(--accent) 35%, var(--line))', background: 'var(--accent-soft)' }}>
-                <div className="row">
-                  <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--accent)' }}>
-                    Add to {rebalancerPlan.primary.account.platformName}
-                  </span>
-                  <span className="chip sm">{newCapitalBase > 0 ? `${((rebalancerPlan.addPrimary / newCapitalBase) * 100).toFixed(1)}%` : '0%'}</span>
-                </div>
-                <div className="font-display" style={{ fontSize: 24, fontWeight: 800, marginTop: 8, color: 'var(--accent)' }}>
-                  {fmtDisplay(rebalancerPlan.addPrimary)}
-                </div>
-                <div className="small muted" style={{ marginTop: 4 }}>
-                  New Value: {fmtDisplay(rebalancerPlan.postPrimary)} ({rebalancerPlan.postPrimaryPct.toFixed(1)}%)
-                </div>
-              </div>
-
-              <div className="subpanel" style={{ borderColor: 'rgba(245, 158, 11, 0.35)', background: 'var(--warn-soft)' }}>
-                <div className="row">
-                  <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--warn)' }}>
-                    Add to {rebalancerPlan.secondary.account.platformName}
-                  </span>
-                  <span className="chip sm">{newCapitalBase > 0 ? `${((rebalancerPlan.addSecondary / newCapitalBase) * 100).toFixed(1)}%` : '0%'}</span>
-                </div>
-                <div className="font-display" style={{ fontSize: 24, fontWeight: 800, marginTop: 8, color: 'var(--warn)' }}>
-                  {fmtDisplay(rebalancerPlan.addSecondary)}
-                </div>
-                <div className="small muted" style={{ marginTop: 4 }}>
-                  New Value: {fmtDisplay(rebalancerPlan.postSecondary)} ({rebalancerPlan.postSecondaryPct.toFixed(1)}%)
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
+          </section>
+        );
+      })()}
 
       {/* ==================== MAIN 2-COL GRID: ALLOCATION + INSPECTOR ==================== */}
       <div className="grid-12">

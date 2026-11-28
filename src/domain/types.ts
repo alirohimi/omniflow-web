@@ -421,6 +421,12 @@ export const FAMED_STRATEGIES = {
     blurb: '60% global equities / 40% bonds — the classic balanced risk mix.',
     allocation: { equity: 0.6, bond: 0.4 },
   },
+  '80-15-5': {
+    key: '80-15-5',
+    name: '80/15/5 (Equities · Gold · Crypto)',
+    blurb: '80% global equities core, 15% gold hedge, and 5% crypto growth sleeve.',
+    allocation: { equity: 0.8, gold: 0.15, crypto: 0.05 },
+  },
   'all-equity': {
     key: 'all-equity',
     name: 'All-Equity Growth',

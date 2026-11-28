@@ -275,7 +275,8 @@ describe('recurring', () => {
 });
 
 // ---- rebalance ------------------------------------------------------------
-import { planRebalance, sizeByClass } from '../src/insights/rebalance';
+import { computeCapitalDeployment, planRebalance, sizeByClass } from '../src/insights/rebalance';
+import { FAMED_STRATEGIES } from '../src/domain/types';
 
 describe('rebalance', () => {
   const toBase = (_a: number, from: string) => (from === 'USD' ? _a * 4.5 : _a);
@@ -309,6 +310,48 @@ describe('rebalance', () => {
     expect(plan.drift).toBeLessThan(0.05);
     expect(plan.orders.every((o) => o.direction === 'hold')).toBe(true);
     expect(plan.turnover).toBe(0);
+  });
+
+  it('FAMED_STRATEGIES includes 80-15-5 summing to 100%', () => {
+    const s = FAMED_STRATEGIES['80-15-5'];
+    expect(s).toBeTruthy();
+    expect(s.allocation).toEqual({ equity: 0.8, gold: 0.15, crypto: 0.05 });
+    const sum = Object.values(s.allocation).reduce((a, b) => a + b, 0);
+    expect(sum).toBeCloseTo(1, 6);
+  });
+
+  it('computeCapitalDeployment routes 80/15/5 across multi-sleeve StashAway (CSPX+GLD) and HATA (BTC)', () => {
+    const inputs = [
+      { id: 'h-cspx', accountId: 'acc-monthly', accountName: 'Stashaway Monthly Portofolio', symbol: 'CSPX', assetClass: 'equity-us', valueBase: 35_000 },
+      { id: 'h-gld', accountId: 'acc-monthly', accountName: 'Stashaway Monthly Portofolio', symbol: 'GLD', assetClass: 'gold', valueBase: 6_000 },
+      { id: 'h-btc', accountId: 'acc-hata', accountName: 'HATA', symbol: 'BTC', assetClass: 'crypto', valueBase: 1_000 },
+    ];
+    // Total current = 42,000, add = 5,000 -> post = 47,000
+    // Target: equity 80% = 37,600 (+2,600), gold 15% = 7,050 (+1,050), crypto 5% = 2,350 (+1,350)
+    const plan = computeCapitalDeployment(inputs, FAMED_STRATEGIES['80-15-5'].allocation, 5_000)!;
+    expect(plan).not.toBeNull();
+    expect(plan.totalPostBase).toBeCloseTo(47_000, 4);
+    expect(plan.addByHolding['h-cspx']).toBeCloseTo(2_600, 4);
+    expect(plan.addByHolding['h-gld']).toBeCloseTo(1_050, 4);
+    expect(plan.addByHolding['h-btc']).toBeCloseTo(1_350, 4);
+    expect(plan.addByAccount['acc-monthly']).toBeCloseTo(3_650, 4);
+    expect(plan.addByAccount['acc-hata']).toBeCloseTo(1_350, 4);
+    const monthlyAcc = plan.byAccount.find((a) => a.accountId === 'acc-monthly')!;
+    expect(monthlyAcc.items.map((i) => i.symbol)).toEqual(['CSPX', 'GLD']);
+    expect(monthlyAcc.postPct).toBeCloseTo(95, 4);
+  });
+
+  it('computeCapitalDeployment water-fills only underweight buckets when one asset is overweight', () => {
+    const inputs = [
+      { id: 'h-cspx', accountId: 'acc-monthly', accountName: 'Stashaway Monthly Portofolio', symbol: 'CSPX', assetClass: 'equity-us', valueBase: 30_000 },
+      { id: 'h-gld', accountId: 'acc-monthly', accountName: 'Stashaway Monthly Portofolio', symbol: 'GLD', assetClass: 'gold', valueBase: 5_500 },
+      { id: 'h-btc', accountId: 'acc-hata', accountName: 'HATA', symbol: 'BTC', assetClass: 'crypto', valueBase: 7_100 },
+    ];
+    const plan = computeCapitalDeployment(inputs, { equity: 0.8, gold: 0.15, crypto: 0.05 }, 5_000)!;
+    expect(plan.addByHolding['h-btc'] ?? 0).toBe(0);
+    expect(plan.addByHolding['h-cspx'] + plan.addByHolding['h-gld']).toBeCloseTo(5_000, 4);
+    expect(plan.addByAccount['acc-monthly']).toBeCloseTo(5_000, 4);
+    expect(plan.addByAccount['acc-hata'] ?? 0).toBe(0);
   });
 });
 

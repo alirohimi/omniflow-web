@@ -132,3 +132,244 @@ export function planRebalance(
 
   return { drift, orders, turnover };
 }
+
+export interface DeploymentHoldingInput {
+  id: string;
+  accountId: string;
+  accountName: string;
+  symbol: string;
+  assetClass: string;
+  valueBase: number;
+}
+
+export interface CapitalDeploymentBucket {
+  key: string;
+  currentBase: number;
+  currentPct: number;
+  targetPct: number;
+  addBase: number;
+  addSharePct: number;
+  postBase: number;
+  postPct: number;
+  holdings: Array<{
+    id: string;
+    accountId: string;
+    accountName: string;
+    symbol: string;
+    assetClass: string;
+    currentBase: number;
+    addBase: number;
+    postBase: number;
+  }>;
+}
+
+export interface CapitalDeploymentAccount {
+  accountId: string;
+  accountName: string;
+  currentBase: number;
+  addBase: number;
+  postBase: number;
+  currentPct: number;
+  postPct: number;
+  items: Array<{
+    holdingId: string;
+    symbol: string;
+    bucketKey: string;
+    addBase: number;
+  }>;
+}
+
+export interface CapitalDeploymentPlan {
+  totalCurrentBase: number;
+  totalAddBase: number;
+  totalPostBase: number;
+  buckets: CapitalDeploymentBucket[];
+  byAccount: CapitalDeploymentAccount[];
+  addByHolding: Record<string, number>;
+  addByAccount: Record<string, number>;
+  addByClass: Record<string, number>;
+}
+
+const EQUITY_CLASSES = new Set(['equity-us', 'equity-local', 'etf', 'equity']);
+const CASH_CLASSES = new Set(['cash', 'mmf']);
+
+function resolveTargetBucketKey(assetClass: string, targetKeys: string[]): string | null {
+  if (targetKeys.includes(assetClass)) return assetClass;
+  if (EQUITY_CLASSES.has(assetClass)) {
+    if (targetKeys.includes('equity')) return 'equity';
+    const eqKeys = targetKeys.filter((k) => EQUITY_CLASSES.has(k));
+    if (eqKeys.length === 1) return eqKeys[0];
+  }
+  if (CASH_CLASSES.has(assetClass)) {
+    if (targetKeys.includes('cash')) return 'cash';
+    const cashKeys = targetKeys.filter((k) => CASH_CLASSES.has(k));
+    if (cashKeys.length === 1) return cashKeys[0];
+  }
+  return null;
+}
+
+/**
+ * Water-filling fresh-capital deployment planner (no sells).
+ * Computes how to allocate `newCapitalBase` across target strategy buckets
+ * (e.g. 80% Equities / 15% Gold / 5% Crypto) so that underweight buckets fill
+ * up toward target weights in exact proportion, then rolls additions down to
+ * matching holdings (`CSPX`, `GLD`, `BTC`) and destination accounts (`StashAway`,
+ * `HATA`).
+ */
+export function computeCapitalDeployment(
+  holdings: DeploymentHoldingInput[],
+  targetWeights: Record<string, number>,
+  newCapitalBase: number,
+): CapitalDeploymentPlan | null {
+  const entries = Object.entries(targetWeights)
+    .filter(([, w]) => Number.isFinite(w) && w > 0);
+  const weightSum = entries.reduce((s, [, w]) => s + w, 0);
+  if (!(weightSum > 0)) return null;
+
+  const normalized = entries.map(([key, w]) => ({ key, weight: w / weightSum }));
+  const targetKeys = normalized.map((n) => n.key);
+
+  const bucketCurrent = new Map<string, number>(targetKeys.map((k) => [k, 0]));
+  const bucketHoldings = new Map<string, DeploymentHoldingInput[]>(targetKeys.map((k) => [k, []]));
+  let totalCurrentBase = 0;
+
+  for (const h of holdings) {
+    const val = Number.isFinite(h.valueBase) && h.valueBase > 0 ? h.valueBase : 0;
+    totalCurrentBase += val;
+    const bKey = resolveTargetBucketKey(h.assetClass, targetKeys);
+    if (!bKey) continue;
+    bucketCurrent.set(bKey, (bucketCurrent.get(bKey) ?? 0) + val);
+    bucketHoldings.get(bKey)!.push({ ...h, valueBase: val });
+  }
+
+  const addAmount = Number.isFinite(newCapitalBase) && newCapitalBase > 0 ? newCapitalBase : 0;
+  const totalPostBase = totalCurrentBase + addAmount;
+
+  // Piecewise-linear water-filling across target buckets sorted by current / weight
+  const addForBucket = new Map<string, number>(targetKeys.map((k) => [k, 0]));
+  if (addAmount > 0) {
+    const sorted = normalized
+      .map((b) => ({
+        key: b.key,
+        weight: b.weight,
+        current: bucketCurrent.get(b.key) ?? 0,
+        ratio: (bucketCurrent.get(b.key) ?? 0) / b.weight,
+      }))
+      .sort((a, b) => a.ratio - b.ratio);
+
+    let remaining = addAmount;
+    let activeWeight = 0;
+    let waterLevel = sorted[0].ratio;
+
+    for (let i = 0; i < sorted.length; i++) {
+      activeWeight += sorted[i].weight;
+      waterLevel = sorted[i].ratio;
+      const nextRatio = i + 1 < sorted.length ? sorted[i + 1].ratio : Infinity;
+      const neededToNext = Number.isFinite(nextRatio) ? activeWeight * (nextRatio - waterLevel) : Infinity;
+      if (remaining <= neededToNext + 1e-9) {
+        waterLevel += remaining / activeWeight;
+        remaining = 0;
+        break;
+      }
+      remaining -= neededToNext;
+      waterLevel = nextRatio;
+    }
+
+    for (const item of sorted) {
+      const rawAdd = Math.max(0, item.weight * waterLevel - item.current);
+      addForBucket.set(item.key, rawAdd < 1e-9 ? 0 : rawAdd);
+    }
+  }
+
+  const addByHolding: Record<string, number> = {};
+  const addByAccount: Record<string, number> = {};
+  const addByClass: Record<string, number> = {};
+  const accountMap = new Map<string, CapitalDeploymentAccount>();
+
+  for (const h of holdings) {
+    const val = Number.isFinite(h.valueBase) && h.valueBase > 0 ? h.valueBase : 0;
+    if (!accountMap.has(h.accountId)) {
+      accountMap.set(h.accountId, {
+        accountId: h.accountId,
+        accountName: h.accountName,
+        currentBase: 0,
+        addBase: 0,
+        postBase: 0,
+        currentPct: 0,
+        postPct: 0,
+        items: [],
+      });
+    }
+    accountMap.get(h.accountId)!.currentBase += val;
+  }
+
+  const buckets: CapitalDeploymentBucket[] = normalized.map(({ key, weight }) => {
+    const cur = bucketCurrent.get(key) ?? 0;
+    const add = addForBucket.get(key) ?? 0;
+    const post = cur + add;
+    const hs = bucketHoldings.get(key) ?? [];
+    const hsTotal = hs.reduce((s, x) => s + x.valueBase, 0);
+
+    const mappedHoldings = hs.map((h) => {
+      const share = hsTotal > 0 ? h.valueBase / hsTotal : hs.length > 0 ? 1 / hs.length : 0;
+      const hAdd = add * share;
+      if (hAdd > 0) {
+        addByHolding[h.id] = (addByHolding[h.id] ?? 0) + hAdd;
+        addByAccount[h.accountId] = (addByAccount[h.accountId] ?? 0) + hAdd;
+        addByClass[h.assetClass] = (addByClass[h.assetClass] ?? 0) + hAdd;
+      }
+      const acc = accountMap.get(h.accountId);
+      if (acc) {
+        acc.addBase += hAdd;
+        acc.items.push({
+          holdingId: h.id,
+          symbol: h.symbol,
+          bucketKey: key,
+          addBase: hAdd,
+        });
+      }
+      return {
+        id: h.id,
+        accountId: h.accountId,
+        accountName: h.accountName,
+        symbol: h.symbol,
+        assetClass: h.assetClass,
+        currentBase: h.valueBase,
+        addBase: hAdd,
+        postBase: h.valueBase + hAdd,
+      };
+    });
+
+    return {
+      key,
+      currentBase: cur,
+      currentPct: totalCurrentBase > 0 ? (cur / totalCurrentBase) * 100 : 0,
+      targetPct: weight * 100,
+      addBase: add,
+      addSharePct: addAmount > 0 ? (add / addAmount) * 100 : 0,
+      postBase: post,
+      postPct: totalPostBase > 0 ? (post / totalPostBase) * 100 : 0,
+      holdings: mappedHoldings,
+    };
+  });
+
+  const byAccount = [...accountMap.values()]
+    .map((a) => ({
+      ...a,
+      postBase: a.currentBase + a.addBase,
+      currentPct: totalCurrentBase > 0 ? (a.currentBase / totalCurrentBase) * 100 : 0,
+      postPct: totalPostBase > 0 ? ((a.currentBase + a.addBase) / totalPostBase) * 100 : 0,
+    }))
+    .sort((a, b) => b.addBase - a.addBase || b.postBase - a.postBase);
+
+  return {
+    totalCurrentBase,
+    totalAddBase: addAmount,
+    totalPostBase,
+    buckets,
+    byAccount,
+    addByHolding,
+    addByAccount,
+    addByClass,
+  };
+}
