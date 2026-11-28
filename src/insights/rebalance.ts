@@ -192,6 +192,23 @@ export interface CapitalDeploymentPlan {
 
 const EQUITY_CLASSES = new Set(['equity-us', 'equity-local', 'etf', 'equity']);
 const CASH_CLASSES = new Set(['cash', 'mmf']);
+const GOLD_SYMBOLS = new Set([
+  'GLD', 'GLDM', 'IAU', 'IAUM', 'SGOL', 'PHYS', 'BAR', 'AAAU', 'OUNZ', 'GC=F', 'XAU', 'GOLD',
+]);
+
+/**
+ * Resolves a holding's effective asset class for allocation & rebalancing.
+ * Specifically catches physical/ETF gold tickers (e.g. `GLDM`, `GLD`, `IAU`)
+ * inside multi-asset robo portfolios (like StashAway Monthly Portfolio) when
+ * stored under a generic `equity-us` / `etf` / `other` class tag.
+ */
+export function effectiveAssetClass(symbol: string, assetClass: string): string {
+  const sym = (symbol || '').trim().toUpperCase().replace(/\s+US$/, '');
+  if (GOLD_SYMBOLS.has(sym) && (EQUITY_CLASSES.has(assetClass) || assetClass === 'other' || !assetClass)) {
+    return 'gold';
+  }
+  return assetClass;
+}
 
 function resolveTargetBucketKey(assetClass: string, targetKeys: string[]): string | null {
   if (targetKeys.includes(assetClass)) return assetClass;
@@ -236,10 +253,11 @@ export function computeCapitalDeployment(
   for (const h of holdings) {
     const val = Number.isFinite(h.valueBase) && h.valueBase > 0 ? h.valueBase : 0;
     totalCurrentBase += val;
-    const bKey = resolveTargetBucketKey(h.assetClass, targetKeys);
+    const effCls = effectiveAssetClass(h.symbol, h.assetClass);
+    const bKey = resolveTargetBucketKey(effCls, targetKeys);
     if (!bKey) continue;
     bucketCurrent.set(bKey, (bucketCurrent.get(bKey) ?? 0) + val);
-    bucketHoldings.get(bKey)!.push({ ...h, valueBase: val });
+    bucketHoldings.get(bKey)!.push({ ...h, assetClass: effCls, valueBase: val });
   }
 
   const addAmount = Number.isFinite(newCapitalBase) && newCapitalBase > 0 ? newCapitalBase : 0;

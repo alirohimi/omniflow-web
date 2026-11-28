@@ -17,7 +17,7 @@ import { AutoInvestPanel, ContributionPanel } from './AutoInvestPanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
 import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
-import { computeCapitalDeployment, computeEmergency, portfolioPnl } from '../insights';
+import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, portfolioPnl } from '../insights';
 import { calibrateRoboSleeves, valueInBase } from '../ai/portfolio';
 import type { AccountLine } from '../ai/portfolio';
 import { CURRENCIES, currencyInfo, EMERGENCY_DEFAULT, FAMED_STRATEGIES, formatMoney } from '../domain/enums';
@@ -443,7 +443,8 @@ export function InvestmentsView() {
       if (emergencyAccountIds.has(h.accountId) || subViewAccountIds.has(h.accountId)) continue;
       const v = holdingValueBase(h) + deployDeltaForHolding(h.id);
       if (v <= 0) continue;
-      byCls[h.assetClass] = (byCls[h.assetClass] ?? 0) + v;
+      const cls = effectiveAssetClass(h.symbol, h.assetClass);
+      byCls[cls] = (byCls[cls] ?? 0) + v;
       total += v;
     }
     const pct = (c: string): number => {
@@ -480,17 +481,18 @@ export function InvestmentsView() {
           key: h.id,
           label: h.symbol,
           valueBase: holdingValueBase(h) + deployDeltaForHolding(h.id),
-          color: colorForClass(h.assetClass, 0),
+          color: colorForClass(effectiveAssetClass(h.symbol, h.assetClass), 0),
         }))
         .filter((s) => s.valueBase > 0);
     }
     const byClass = new Map<string, { valueBase: number; sub: { label: string; valueBase: number }[] }>();
     for (const h of filteredHoldings) {
       const v = holdingValueBase(h) + deployDeltaForHolding(h.id);
-      const row = byClass.get(h.assetClass) ?? { valueBase: 0, sub: [] };
+      const cls = effectiveAssetClass(h.symbol, h.assetClass);
+      const row = byClass.get(cls) ?? { valueBase: 0, sub: [] };
       row.valueBase += v;
       row.sub.push({ label: h.symbol, valueBase: v });
-      byClass.set(h.assetClass, row);
+      byClass.set(cls, row);
     }
     return [...byClass.entries()]
       .filter(([, v]) => v.valueBase > 0)
@@ -1459,6 +1461,30 @@ export function InvestmentsView() {
                       </div>
                     );
                   })}
+                  {rebalancerPlan.buckets
+                    .filter((b) => b.holdings.length === 0 && b.addBase > 0.005)
+                    .map((b) => (
+                      <div
+                        key={`unassigned-${b.key}`}
+                        className="subpanel"
+                        style={{ borderColor: 'color-mix(in srgb, var(--warn) 35%, var(--line))' }}
+                      >
+                        <div className="row">
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--warn)' }}>
+                            Unassigned · {CLASS_LABEL[b.key] ?? b.key}
+                          </span>
+                          <span className="chip sm">
+                            {newCapitalBase > 0 ? `${((b.addBase / newCapitalBase) * 100).toFixed(1)}%` : '0%'}
+                          </span>
+                        </div>
+                        <div className="font-display" style={{ fontSize: 24, fontWeight: 800, marginTop: 8, color: 'var(--warn)' }}>
+                          {fmtDisplay(b.addBase)}
+                        </div>
+                        <div className="small muted" style={{ marginTop: 6 }}>
+                          Add or tag a {CLASS_LABEL[b.key] ?? b.key} holding in an account to assign this deposit.
+                        </div>
+                      </div>
+                    ))}
                 </div>
               ) : (
                 <div className="subpanel" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 140 }}>

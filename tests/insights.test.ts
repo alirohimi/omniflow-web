@@ -353,6 +353,22 @@ describe('rebalance', () => {
     expect(plan.addByAccount['acc-monthly']).toBeCloseTo(5_000, 4);
     expect(plan.addByAccount['acc-hata'] ?? 0).toBe(0);
   });
+
+  it('computeCapitalDeployment maps GLDM inside Stashaway Monthly Portofolio to Gold even if tagged as equity-us/etf', () => {
+    const inputs = [
+      { id: 'h-cspx', accountId: 'acc-monthly', accountName: 'Stashaway Monthly Portofolio', symbol: 'CSPX', assetClass: 'equity-us', valueBase: 42_500 },
+      { id: 'h-gldm', accountId: 'acc-monthly', accountName: 'Stashaway Monthly Portofolio', symbol: 'GLDM', assetClass: 'etf', valueBase: 2_500 },
+      { id: 'h-btc', accountId: 'acc-hata', accountName: 'HATA', symbol: 'BTCMYR', assetClass: 'crypto', valueBase: 6_682.44 },
+    ];
+    const plan = computeCapitalDeployment(inputs, { 'equity-us': 0.8, crypto: 0.15, gold: 0.05 }, 4_000)!;
+    const goldBucket = plan.buckets.find((b) => b.key === 'gold')!;
+    const eqBucket = plan.buckets.find((b) => b.key === 'equity-us')!;
+    expect(eqBucket.holdings.map((h) => h.symbol)).toEqual(['CSPX']);
+    expect(goldBucket.holdings.map((h) => h.symbol)).toEqual(['GLDM']);
+    expect(plan.addByAccount['acc-monthly'] + plan.addByAccount['acc-hata']).toBeCloseTo(4_000, 4);
+    const monthly = plan.byAccount.find((a) => a.accountId === 'acc-monthly')!;
+    expect(monthly.items.map((i) => i.symbol)).toEqual(['CSPX', 'GLDM']);
+  });
 });
 
 // ---- dividends ------------------------------------------------------------
