@@ -296,7 +296,9 @@ export function InvestmentsView() {
         if (a.isSubView) return false;
         if (!Number.isFinite(a.brokerValueBase) || (a.brokerValueBase ?? 0) <= 0) return false;
         const liveLine = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
-        return (liveLine?.lines.length ?? 0) > 0 || (liveLine?.valueBase ?? 0) > 0;
+        // Only warn on accounts holding live-quoted assets (equity/etf/gold/crypto);
+        // cash/MMF accounts rely on brokerValueBase for accrued interest/FX.
+        return (liveLine?.lines ?? []).some((l) => !isParClass(l.holding.assetClass));
       }),
     [vault.accounts, live.portfolio],
   );
@@ -447,19 +449,23 @@ export function InvestmentsView() {
       byCls[cls] = (byCls[cls] ?? 0) + v;
       total += v;
     }
+    const equityTargetKeys = Object.keys(activeTargetWeights).filter((k) =>
+      k === 'equity' || k === 'equity-us' || k === 'equity-local' || k === 'etf',
+    );
+    const cashTargetKeys = Object.keys(activeTargetWeights).filter((k) => k === 'cash' || k === 'mmf');
     const pct = (c: string): number => {
       if (total <= 0) return 0;
-      if (c === 'equity') {
+      if (c === 'equity' || ((c === 'equity-us' || c === 'equity-local' || c === 'etf') && equityTargetKeys.length === 1)) {
         return (((byCls['equity-us'] ?? 0) + (byCls['equity-local'] ?? 0) + (byCls['etf'] ?? 0)) / total) * 100;
       }
-      if (c === 'cash') {
+      if (c === 'cash' || (c === 'mmf' && cashTargetKeys.length === 1)) {
         return (((byCls['cash'] ?? 0) + (byCls['mmf'] ?? 0)) / total) * 100;
       }
       return ((byCls[c] ?? 0) / total) * 100;
     };
     return { total, pct, byCls };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vault.holdings, emergencyAccountIds, subViewAccountIds, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan]);
+  }, [vault.holdings, emergencyAccountIds, subViewAccountIds, accLines, live.quotes, live.fx, base, deployEnabled, rebalancerPlan, activeTargetWeights]);
 
   const pieSlices = useMemo<PieSlice[]>(() => {
     if (activePie === 'account') {
@@ -834,9 +840,11 @@ export function InvestmentsView() {
   const [costOpen, setCostOpen] = useState(false);
   const [costDrafts, setCostDrafts] = useState<Record<string, string>>({});
   const [brokerValueDrafts, setBrokerValueDrafts] = useState<Record<string, string>>({});
+  const [pnlDrafts, setPnlDrafts] = useState<Record<string, string>>({});
   const openCostBasis = () => {
     const seeds: Record<string, string> = {};
     const brokerSeeds: Record<string, string> = {};
+    const pnlSeeds: Record<string, string> = {};
     for (const a of vault.accounts) {
       const contribs = (vault.contributions ?? []).reduce((s, c) => c.accountId === a.id ? s + (Number.isFinite(c.amountBase) ? c.amountBase : 0) : s, 0);
       const preferred =
@@ -844,16 +852,20 @@ export function InvestmentsView() {
         ?? (contribs > 0 ? contribs : null)
         ?? null;
       const line = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
-      seeds[a.id] = preferred != null
-        ? String(Math.round(preferred * 100) / 100)
-        : (line && line.costBase > 0 ? String(Math.round(line.costBase * 100) / 100) : '');
-      const broker = Number.isFinite(a.brokerValueBase) && (a.brokerValueBase ?? 0) > 0
-        ? String(Math.round(a.brokerValueBase! * 100) / 100)
+      const depVal = preferred != null
+        ? Math.round(preferred * 100) / 100
+        : (line && line.costBase > 0 ? Math.round(line.costBase * 100) / 100 : null);
+      seeds[a.id] = depVal != null ? String(depVal) : '';
+      const hasBroker = Number.isFinite(a.brokerValueBase) && (a.brokerValueBase ?? 0) > 0;
+      brokerSeeds[a.id] = hasBroker ? String(Math.round(a.brokerValueBase! * 100) / 100) : '';
+      const curVal = hasBroker ? a.brokerValueBase! : (line?.valueBase ?? 0);
+      pnlSeeds[a.id] = depVal != null && curVal > 0
+        ? String(Math.round((curVal - depVal) * 100) / 100)
         : '';
-      brokerSeeds[a.id] = broker;
     }
     setCostDrafts(seeds);
     setBrokerValueDrafts(brokerSeeds);
+    setPnlDrafts(pnlSeeds);
     setCostOpen(true);
   };
 
@@ -2194,9 +2206,8 @@ export function InvestmentsView() {
                                     { label: 'Add holding to this account', icon: ICheck, hide: isTarget, onClick: () => { setAccountId(a.id); setManageTab('add'); } },
                                     { label: 'Edit amount put in', icon: IPlus, onClick: () => openDeposit(a.id) },
                                     {
-                                      label: a.accountType === 'robo' ? "Match StashAway's value" : 'Use broker value',
+                                      label: a.accountType === 'robo' ? 'Sync StashAway value & P&L' : 'Use broker value',
                                       icon: IPlus,
-                                      hide: a.accountType === 'robo' ? (Number.isFinite(a.brokerValueBase) && (a.brokerValueBase ?? 0) > 0) : undefined,
                                       onClick: () => openCostBasis(),
                                     },
                                     { label: 'Delete account', danger: true, onClick: () => removeAccount(a.id) },
@@ -2485,40 +2496,45 @@ export function InvestmentsView() {
       )}
 
       {costOpen && (
-        <Modal title="Match your broker's amounts" onClose={() => setCostOpen(false)}>
+        <Modal title="Sync with Broker / StashAway" onClose={() => setCostOpen(false)}>
           <p className="small muted" style={{ marginTop: 0 }}>
-            Enter your net deposits and StashAway&apos;s current value once. For robo/StashAway accounts, OmniFlow calibrates each sleeve so today matches 1:1 and tomorrow tracks live ticker &amp; FX moves automatically.
+            Enter your account&apos;s <strong>Current value</strong> and <strong>Profit / Loss</strong> directly from StashAway (or enter Total invested). OmniFlow automatically computes your Net Deposits (`Value − P&amp;L`) and calibrates robo sleeves so both Value and P&amp;L match 1:1.
           </p>
           <div className="list" style={{ marginTop: 8 }}>
             {vault.accounts.map((a) => {
               const line = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
               const liveValue = line?.valueBase ?? 0;
+              const valStr = brokerValueDrafts[a.id] ?? '';
+              const activeVal = (() => {
+                const parsed = parseFloat(valStr.trim());
+                return valStr.trim() !== '' && Number.isFinite(parsed) && parsed > 0 ? parsed : liveValue;
+              })();
               return (
                 <div key={a.id} className="subpanel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ fontWeight: 700 }}>{a.platformName} <span className="small muted">· live {formatMoney(liveValue, base)}</span></div>
-                  <div className="grid-2">
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
                     <label className="field" style={{ margin: 0 }}>
-                      <span>Total invested ({base})</span>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        value={costDrafts[a.id] ?? ''}
-                        onChange={(e) => setCostDrafts((d) => ({ ...d, [a.id]: e.target.value }))}
-                        placeholder="e.g. 6000"
-                      />
-                    </label>
-                    <label className="field" style={{ margin: 0 }}>
-                      <span>Current broker value (optional)</span>
+                      <span>Current value ({base})</span>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                         <input
                           type="number"
                           inputMode="decimal"
-                          value={brokerValueDrafts[a.id] ?? ''}
-                          onChange={(e) => setBrokerValueDrafts((d) => ({ ...d, [a.id]: e.target.value }))}
-                          placeholder={liveValue > 0 ? `Live: ${Math.round(liveValue * 100) / 100}` : 'Optional override'}
+                          value={valStr}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setBrokerValueDrafts((d) => ({ ...d, [a.id]: v }));
+                            const bNum = parseFloat(v.trim());
+                            const effectiveVal = v.trim() !== '' && Number.isFinite(bNum) && bNum > 0 ? bNum : liveValue;
+                            const pNum = parseFloat((pnlDrafts[a.id] ?? '').trim());
+                            if (Number.isFinite(pNum) && effectiveVal > 0) {
+                              const nextCost = Math.round((effectiveVal - pNum) * 100) / 100;
+                              if (nextCost > 0) setCostDrafts((d) => ({ ...d, [a.id]: String(nextCost) }));
+                            }
+                          }}
+                          placeholder={liveValue > 0 ? `Live: ${Math.round(liveValue * 100) / 100}` : 'e.g. 47171.40'}
                           style={{ flex: 1, minWidth: 0 }}
                         />
-                        {(brokerValueDrafts[a.id] ?? '').trim() !== '' && (
+                        {valStr.trim() !== '' && (
                           <button
                             type="button"
                             className="btn ghost sm"
@@ -2529,6 +2545,42 @@ export function InvestmentsView() {
                           </button>
                         )}
                       </div>
+                    </label>
+                    <label className="field" style={{ margin: 0 }}>
+                      <span>Broker P&amp;L ({base})</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        value={pnlDrafts[a.id] ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setPnlDrafts((d) => ({ ...d, [a.id]: v }));
+                          const pNum = parseFloat(v.trim());
+                          if (v.trim() !== '' && Number.isFinite(pNum) && activeVal > 0) {
+                            const nextCost = Math.round((activeVal - pNum) * 100) / 100;
+                            if (nextCost > 0) setCostDrafts((d) => ({ ...d, [a.id]: String(nextCost) }));
+                          }
+                        }}
+                        placeholder="e.g. -2151.99"
+                      />
+                    </label>
+                    <label className="field" style={{ margin: 0 }}>
+                      <span>Total invested ({base})</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        value={costDrafts[a.id] ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setCostDrafts((d) => ({ ...d, [a.id]: v }));
+                          const cNum = parseFloat(v.trim());
+                          if (v.trim() !== '' && Number.isFinite(cNum) && cNum > 0 && activeVal > 0) {
+                            const nextPnl = Math.round((activeVal - cNum) * 100) / 100;
+                            setPnlDrafts((d) => ({ ...d, [a.id]: String(nextPnl) }));
+                          }
+                        }}
+                        placeholder="auto from Value − P&L"
+                      />
                     </label>
                   </div>
                 </div>
