@@ -1140,16 +1140,29 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           'brokerValueBase' in patch &&
           !(Number.isFinite(patch.brokerValueBase) && (patch.brokerValueBase ?? 0) > 0);
         const wantsClearSubView = 'isSubView' in patch && !patch.isSubView;
+        const wantsClearNav = 'navFactor' in patch && !(Number.isFinite(patch.navFactor) && (patch.navFactor ?? 0) > 0);
+        const wantsClearYield = 'annualYieldPct' in patch && !(Number.isFinite(patch.annualYieldPct) && (patch.annualYieldPct ?? 0) > 0);
+        const wantsClearBrokerCur = 'brokerCurrency' in patch && !patch.brokerCurrency;
         const next = {
           ...prev,
           accounts: prev.accounts.map((a) => {
             if (a.id !== id) return a;
             const merged = { ...a, ...clean, lastUpdated: Date.now() };
-            if (wantsClearBroker) delete merged.brokerValueBase;
+            if (wantsClearBroker) {
+              delete merged.brokerValueBase;
+              delete merged.brokerValueAt;
+              delete merged.brokerRefFxRate;
+            }
             if (clean.brokerValueBase != null && (!Number.isFinite(clean.brokerValueBase) || clean.brokerValueBase <= 0)) {
               delete merged.brokerValueBase;
             }
             if (wantsClearSubView) delete merged.isSubView;
+            if (wantsClearNav) delete merged.navFactor;
+            if (wantsClearYield) delete merged.annualYieldPct;
+            if (wantsClearBrokerCur) {
+              delete merged.brokerCurrency;
+              delete merged.brokerRefFxRate;
+            }
             return merged;
           }),
           updatedAt: Date.now(),

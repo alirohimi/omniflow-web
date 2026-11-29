@@ -9,7 +9,9 @@
 // ============================================================================
 
 import { describe, expect, it } from 'vitest';
-import { valueInBase, buildPortfolio, calibrateRoboSleeves } from '../src/ai/portfolio';
+import { valueInBase, buildPortfolio, calibrateRoboSleeves, calibrateAccountNavFactor } from '../src/ai/portfolio';
+import { effectiveBrokerValueBase } from '../src/insights/autoinvest';
+import { matchBrokerAccount } from '../src/ai/brokerSync';
 import { fxService } from '../src/services/fx';
 import type { RatesForBase } from '../src/services/fx';
 import type { InvestmentAccount, InvestmentHolding, QuoteSnapshot } from '../src/domain/types';
@@ -398,5 +400,75 @@ describe('buildPortfolio — StashAway-style allocation sleeves', () => {
       'MYR',
     );
     expect(patches).toBeNull();
+  });
+
+  it('calibrateAccountNavFactor keeps unit-based StashAway aligned today and moving live daily', () => {
+    const acc: InvestmentAccount = {
+      id: 'acc-monthly',
+      platformName: 'Stashaway Monthly Portofolio',
+      accountType: 'robo',
+      baseCurrencyValue: 0,
+      lastUpdated: 0,
+      initialDepositBase: 49_323.39,
+    };
+    const cspx: InvestmentHolding = {
+      id: 'h1', accountId: 'acc-monthly', symbol: 'CSPX', assetClass: 'equity-us',
+      holdingCurrency: 'USD', units: 1.5, averageEntryPrice: 5000, currentPriceLocal: 5600, currentPriceBase: 23072,
+    };
+    const gldm: InvestmentHolding = {
+      id: 'h2', accountId: 'acc-monthly', symbol: 'GLDM', assetClass: 'gold',
+      holdingCurrency: 'USD', units: 0.7, averageEntryPrice: 3400, currentPriceLocal: 3600, currentPriceBase: 14832,
+    };
+    const cash: InvestmentHolding = {
+      id: 'h3', accountId: 'acc-monthly', symbol: 'CASH', assetClass: 'cash',
+      holdingCurrency: 'MYR', units: 475.81, averageEntryPrice: 1, currentPriceLocal: 1, currentPriceBase: 1,
+    };
+    const fx = myrFx(4.12);
+    const qToday: Record<string, QuoteSnapshot> = {
+      CSPX: { symbol: 'CSPX', assetClass: 'equity-us', price: 5600, currency: 'USD', asOf: 0, source: 'yahoo' },
+      GLDM: { symbol: 'GLDM', assetClass: 'gold', price: 3600, currency: 'USD', asOf: 0, source: 'yahoo' },
+    };
+    const raw = buildPortfolio([acc], [cspx, gldm, cash], qToday, 'MYR', ratesOf(fx));
+    const navFactor = calibrateAccountNavFactor(raw.byAccount[0].lines, acc.navFactor, 47_171.40)!;
+    expect(navFactor).toBeGreaterThan(1);
+    const calibrated = buildPortfolio([{ ...acc, navFactor }], [cspx, gldm, cash], qToday, 'MYR', ratesOf(fx));
+    expect(calibrated.byAccount[0].valueBase).toBeCloseTo(47_171.40, 2);
+
+    // Next day: CSPX +2% -> portfolio moves automatically without static broker override
+    const qTomorrow: Record<string, QuoteSnapshot> = {
+      CSPX: { symbol: 'CSPX', assetClass: 'equity-us', price: 5600 * 1.02, currency: 'USD', asOf: 1, source: 'yahoo' },
+      GLDM: qToday.GLDM,
+    };
+    const nextDay = buildPortfolio([{ ...acc, navFactor }], [cspx, gldm, cash], qTomorrow, 'MYR', ratesOf(fx));
+    expect(nextDay.byAccount[0].valueBase).toBeGreaterThan(47_171.40);
+  });
+
+  it('effectiveBrokerValueBase compounds daily APY and scales by live FX automatically', () => {
+    const t0 = 1_700_000_000_000;
+    const t30 = t0 + 30 * 86_400_000;
+    const simpleAcc: InvestmentAccount = {
+      id: 's', platformName: 'Stashaway Simple', accountType: 'robo', baseCurrencyValue: 0, lastUpdated: t0,
+      brokerValueBase: 26_420.38, brokerValueAt: t0, annualYieldPct: 3.40,
+    };
+    const v30 = effectiveBrokerValueBase(simpleAcc, t30)!;
+    expect(v30).toBeCloseTo(26_420.38 * Math.pow(1.034, 30 / 365), 2);
+
+    const usdYieldAcc: InvestmentAccount = {
+      id: 'u', platformName: '2 Months Emergency Funds (USD Cash Yield)', accountType: 'robo', baseCurrencyValue: 0, lastUpdated: t0,
+      brokerValueBase: 5_260.58, brokerValueAt: t0, annualYieldPct: 4.0, brokerCurrency: 'USD', brokerRefFxRate: 4.12,
+    };
+    const vFxUp = effectiveBrokerValueBase(usdYieldAcc, t30, (c) => (c === 'USD' ? 4.20 : 1))!;
+    expect(vFxUp).toBeCloseTo(5_260.58 * Math.pow(1.04, 30 / 365) * (4.20 / 4.12), 2);
+  });
+
+  it('matchBrokerAccount maps StashAway portfolio labels cleanly', () => {
+    const accounts = [
+      { id: '1', platformName: 'Stashaway Monthly Portofolio' },
+      { id: '2', platformName: 'Stashaway Simple' },
+      { id: '3', platformName: 'Stahsaway USD Cash Yield' },
+    ];
+    expect(matchBrokerAccount('Monthly Portofolio', accounts)?.id).toBe('1');
+    expect(matchBrokerAccount('4 Months Emergency Funds (Earning 3.40% p.a.)', accounts)?.id).toBe('2');
+    expect(matchBrokerAccount('2 Months Emergency Funds (USD Cash Yield)', accounts)?.id).toBe('3');
   });
 });

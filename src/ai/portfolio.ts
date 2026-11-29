@@ -101,12 +101,16 @@ export function buildPortfolio(
   base: string,
   rates: (code: string) => number,
 ): PortfolioSummary {
-  // Index accounts by id so allocation lines can reach their net deposit.
+  // Index accounts by id so allocation lines can reach their net deposit & NAV factor.
   const depositById = new Map<string, number>();
+  const navFactorById = new Map<string, number>();
   for (const a of accounts) {
     const d = typeof a.initialDepositBase === 'number' && Number.isFinite(a.initialDepositBase) && a.initialDepositBase > 0
       ? a.initialDepositBase : 0;
     if (d > 0) depositById.set(a.id, d);
+    if (typeof a.navFactor === 'number' && Number.isFinite(a.navFactor) && a.navFactor > 0) {
+      navFactorById.set(a.id, a.navFactor);
+    }
   }
   const lines: HoldingLine[] = holdings.map((h) => {
     const q = quotes[h.symbol];
@@ -136,8 +140,18 @@ export function buildPortfolio(
       const ok = valueBase > 0;
       return { holding: h, quote: q, valueBase, valueLocal, costBase: 0, currency: q?.currency ?? h.holdingCurrency, ok };
     }
+    const isPar = h.assetClass === 'cash' || h.assetClass === 'mmf';
     const { valueBase, valueLocal, costBase, ok } = valueInBase(h, q, base, rates);
-    return { holding: h, quote: q, valueBase, valueLocal, costBase, currency: q?.currency ?? h.holdingCurrency, ok };
+    const navScale = !isPar ? (navFactorById.get(h.accountId) ?? 1) : 1;
+    return {
+      holding: h,
+      quote: q,
+      valueBase: valueBase * navScale,
+      valueLocal: valueLocal * navScale,
+      costBase,
+      currency: q?.currency ?? h.holdingCurrency,
+      ok,
+    };
   });
 
   const byAssetMap = new Map<AssetClass, number>();
@@ -268,6 +282,35 @@ export function calibrateRoboSleeves(
     });
   }
   return patches.length > 0 ? patches : null;
+}
+
+/**
+ * Calibrate a unit-based robo portfolio (e.g. CSPX + GLDM + CASH where
+ * `isAllocation` is false): solves a single multiplier `navFactor` applied to
+ * non-cash holdings so today matches `targetValueBase` 1:1 while live ticker
+ * & FX quotes keep moving it automatically every day.
+ */
+export function calibrateAccountNavFactor(
+  lines: HoldingLine[],
+  existingNavFactor: number | undefined,
+  targetValueBase: number,
+): number | null {
+  if (!(targetValueBase > 0) || lines.length === 0) return null;
+  const curScale = typeof existingNavFactor === 'number' && Number.isFinite(existingNavFactor) && existingNavFactor > 0
+    ? existingNavFactor
+    : 1;
+  let parBase = 0;
+  let unscaledMarketBase = 0;
+  for (const l of lines) {
+    if (!l.ok || !(l.valueBase > 0)) continue;
+    const isPar = l.holding.assetClass === 'cash' || l.holding.assetClass === 'mmf';
+    if (isPar) parBase += l.valueBase;
+    else unscaledMarketBase += l.valueBase / curScale;
+  }
+  const targetMarket = targetValueBase - parBase;
+  if (!(unscaledMarketBase > 0) || !(targetMarket > 0)) return null;
+  const nextFactor = targetMarket / unscaledMarketBase;
+  return Number.isFinite(nextFactor) && nextFactor > 0 ? nextFactor : null;
 }
 
 export const __test = { valueInBase, buildPortfolio };

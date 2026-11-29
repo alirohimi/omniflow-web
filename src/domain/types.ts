@@ -76,6 +76,20 @@ export interface InvestmentAccount {
    *  fund-NAV prices drift from the broker's own daily valuation.
    *  Optional so old encrypted blobs heal cleanly. */
   brokerValueBase?: number;
+  /** Optional: live-tracking calibration multiplier for unit-based robo accounts
+   *  whose ETFs/indices move daily (clears static brokerValueBase while keeping
+   *  today aligned 1:1 with the broker and tracking tomorrow's live quotes + FX). */
+  navFactor?: number;
+  /** Optional: annual compounding yield % p.a. (e.g. 3.40 for StashAway Simple)
+   *  applied daily from `brokerValueAt` so cash/MMF accounts grow automatically. */
+  annualYieldPct?: number;
+  /** Epoch ms timestamp when `brokerValueBase` was synced (for daily yield accrual). */
+  brokerValueAt?: number;
+  /** Underlying currency of a broker-synced yield account (e.g. 'USD' for USD Cash Yield). */
+  brokerCurrency?: string;
+  /** Base-per-brokerCurrency FX rate captured at `brokerValueAt` so daily FX moves
+   *  automatically update the base-currency balance. */
+  brokerRefFxRate?: number;
   /** Optional: this account is a SUB-VIEW / slice of another account that
    *  already includes it (e.g. StashAway "Monthly Portofolio" is a sleeve
    *  inside "Simple"). Set to true so the hero total + per-account P&L sum

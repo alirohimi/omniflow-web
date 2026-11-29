@@ -17,8 +17,9 @@ import { AutoInvestPanel, ContributionPanel } from './AutoInvestPanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
 import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
-import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, portfolioPnl } from '../insights';
-import { calibrateRoboSleeves, valueInBase } from '../ai/portfolio';
+import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, effectiveBrokerValueBase, portfolioPnl } from '../insights';
+import { calibrateAccountNavFactor, calibrateRoboSleeves, valueInBase } from '../ai/portfolio';
+import { parseBrokerScreenshot } from '../ai/brokerSync';
 import type { AccountLine } from '../ai/portfolio';
 import { CURRENCIES, currencyInfo, EMERGENCY_DEFAULT, FAMED_STRATEGIES, formatMoney } from '../domain/enums';
 import { ThemedSelect } from '../components/ThemedSelect';
@@ -244,8 +245,10 @@ export function InvestmentsView() {
 
   const pnl = useMemo(() => {
     if (!live.portfolio) return null;
-    return portfolioPnl(live.portfolio, vault.accounts, vault.contributions ?? []);
-  }, [live.portfolio, vault.accounts, vault.contributions]);
+    return portfolioPnl(live.portfolio, vault.accounts, vault.contributions ?? [], {
+      rateToBase: (c) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0),
+    });
+  }, [live.portfolio, live.fx, base, vault.accounts, vault.contributions]);
 
   const reservedIds = useMemo(
     () => new Set((vault.emergency?.items ?? []).filter((i) => i.kind === 'account' && i.accountId).map((i) => i.accountId!)),
@@ -841,10 +844,17 @@ export function InvestmentsView() {
   const [costDrafts, setCostDrafts] = useState<Record<string, string>>({});
   const [brokerValueDrafts, setBrokerValueDrafts] = useState<Record<string, string>>({});
   const [pnlDrafts, setPnlDrafts] = useState<Record<string, string>>({});
+  const [yieldDrafts, setYieldDrafts] = useState<Record<string, string>>({});
+  const [brokerCurDrafts, setBrokerCurDrafts] = useState<Record<string, string>>({});
+  const [aiScanning, setAiScanning] = useState(false);
+  const [scanMsg, setScanMsg] = useState<string | null>(null);
   const openCostBasis = () => {
     const seeds: Record<string, string> = {};
     const brokerSeeds: Record<string, string> = {};
     const pnlSeeds: Record<string, string> = {};
+    const ySeeds: Record<string, string> = {};
+    const cSeeds: Record<string, string> = {};
+    const rateFn = (c: string) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0);
     for (const a of vault.accounts) {
       const contribs = (vault.contributions ?? []).reduce((s, c) => c.accountId === a.id ? s + (Number.isFinite(c.amountBase) ? c.amountBase : 0) : s, 0);
       const preferred =
@@ -856,34 +866,104 @@ export function InvestmentsView() {
         ? Math.round(preferred * 100) / 100
         : (line && line.costBase > 0 ? Math.round(line.costBase * 100) / 100 : null);
       seeds[a.id] = depVal != null ? String(depVal) : '';
-      const hasBroker = Number.isFinite(a.brokerValueBase) && (a.brokerValueBase ?? 0) > 0;
-      brokerSeeds[a.id] = hasBroker ? String(Math.round(a.brokerValueBase! * 100) / 100) : '';
-      const curVal = hasBroker ? a.brokerValueBase! : (line?.valueBase ?? 0);
+      const effBroker = effectiveBrokerValueBase(a, Date.now(), rateFn);
+      brokerSeeds[a.id] = effBroker != null ? String(Math.round(effBroker * 100) / 100) : '';
+      const curVal = effBroker ?? (line?.valueBase ?? 0);
       pnlSeeds[a.id] = depVal != null && curVal > 0
         ? String(Math.round((curVal - depVal) * 100) / 100)
         : '';
+      ySeeds[a.id] = typeof a.annualYieldPct === 'number' && a.annualYieldPct > 0 ? String(a.annualYieldPct) : '';
+      cSeeds[a.id] = a.brokerCurrency || (a.platformName.toLowerCase().includes('usd') ? 'USD' : base);
     }
     setCostDrafts(seeds);
     setBrokerValueDrafts(brokerSeeds);
     setPnlDrafts(pnlSeeds);
+    setYieldDrafts(ySeeds);
+    setBrokerCurDrafts(cSeeds);
+    setScanMsg(null);
     setCostOpen(true);
+  };
+
+  const scanBrokerImageFile = async (file: File) => {
+    const cfg = store.llmConfig;
+    if (!cfg) {
+      toast('Configure an AI provider in Settings -> AI Model Control first.', 'err');
+      return;
+    }
+    setAiScanning(true);
+    setScanMsg('AI reading portfolio balances & yields from screenshot…');
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result ?? ''));
+        fr.onerror = () => reject(new Error('Could not read image'));
+        fr.readAsDataURL(file);
+      });
+      const rows = await parseBrokerScreenshot(cfg, dataUrl, vault.accounts, base);
+      const matched = rows.filter((r) => r.matchedAccountId);
+      if (matched.length === 0) {
+        setScanMsg('No matching portfolio cards recognized — check account names or enter manually.');
+        return;
+      }
+      setBrokerValueDrafts((prev) => {
+        const next = { ...prev };
+        for (const r of matched) next[r.matchedAccountId!] = String(r.currentValueBase);
+        return next;
+      });
+      setPnlDrafts((prev) => {
+        const next = { ...prev };
+        for (const r of matched) if (r.pnlBase != null) next[r.matchedAccountId!] = String(r.pnlBase);
+        return next;
+      });
+      setCostDrafts((prev) => {
+        const next = { ...prev };
+        for (const r of matched) {
+          if (r.pnlBase != null) {
+            const dep = Math.round((r.currentValueBase - r.pnlBase) * 100) / 100;
+            if (dep > 0) next[r.matchedAccountId!] = String(dep);
+          }
+        }
+        return next;
+      });
+      setYieldDrafts((prev) => {
+        const next = { ...prev };
+        for (const r of matched) if (r.annualYieldPct != null) next[r.matchedAccountId!] = String(r.annualYieldPct);
+        return next;
+      });
+      setBrokerCurDrafts((prev) => {
+        const next = { ...prev };
+        for (const r of matched) if (r.currency) next[r.matchedAccountId!] = r.currency;
+        return next;
+      });
+      setScanMsg(`AI synced ${matched.length} account${matched.length === 1 ? '' : 's'} — review & click Save to enable daily auto-tracking.`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setScanMsg(`AI scan failed: ${msg}`);
+    } finally {
+      setAiScanning(false);
+    }
   };
 
   const saveCostBasis = async () => {
     let touched = 0;
     let brokerSet = 0;
     let calibrated = 0;
+    const now = Date.now();
     const rates = live.fx ?? (await fxService.latest(base).catch(() => null));
     for (const a of vault.accounts) {
       const raw = (costDrafts[a.id] ?? '').trim();
       const totalInvested = parseFloat(raw);
       const braw = (brokerValueDrafts[a.id] ?? '').trim();
       const brokerVal = parseFloat(braw);
+      const yraw = (yieldDrafts[a.id] ?? '').trim();
+      const yieldVal = parseFloat(yraw);
+      const curCode = (brokerCurDrafts[a.id] ?? base).trim().toUpperCase() || base;
       const patch: Partial<InvestmentAccount> = {};
       const depositValid = raw !== '' && Number.isFinite(totalInvested) && totalInvested > 0;
       const acctAllocSleeves = a.accountType === 'robo'
         ? vault.holdings.filter((h) => h.accountId === a.id && h.isAllocation)
         : [];
+      const line = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
       let didCalibrate = false;
 
       if (braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0 && acctAllocSleeves.length > 0) {
@@ -915,17 +995,36 @@ export function InvestmentsView() {
             for (const p of patches) {
               store.updateHolding(p.id, { refPrice: p.refPrice, refFxRate: p.refFxRate });
             }
-            // Clear any static brokerValueBase so live ticker + FX moves track StashAway automatically from here on.
             if (a.brokerValueBase != null) patch.brokerValueBase = undefined;
+            if (a.navFactor != null) patch.navFactor = undefined;
             didCalibrate = true;
             calibrated++;
           }
         }
       }
 
+      if (!didCalibrate && a.accountType === 'robo' && braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0 && line) {
+        const factor = calibrateAccountNavFactor(line.lines, a.navFactor, brokerVal);
+        if (factor != null) {
+          patch.navFactor = factor;
+          if (a.brokerValueBase != null) patch.brokerValueBase = undefined;
+          didCalibrate = true;
+          calibrated++;
+        }
+      }
+
       if (!didCalibrate) {
         if (braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0) {
           patch.brokerValueBase = brokerVal;
+          patch.brokerValueAt = now;
+          patch.annualYieldPct = Number.isFinite(yieldVal) && yieldVal > 0 ? yieldVal : undefined;
+          if (curCode !== base) {
+            const fxNow = rates ? fxService.toBase(1, curCode, rates) : 0;
+            patch.brokerCurrency = curCode;
+            patch.brokerRefFxRate = Number.isFinite(fxNow) && fxNow > 0 ? fxNow : undefined;
+          } else {
+            if (a.brokerCurrency != null) patch.brokerCurrency = undefined;
+          }
           brokerSet++;
         } else if (a.brokerValueBase != null) {
           patch.brokerValueBase = undefined;
@@ -933,7 +1032,6 @@ export function InvestmentsView() {
       }
 
       if (depositValid) {
-        const line = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
         const acctValue = braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0
           ? brokerVal
           : (line?.valueBase ?? 0);
@@ -964,7 +1062,7 @@ export function InvestmentsView() {
     setCostOpen(false);
     const bits: string[] = [];
     if (calibrated > 0) bits.push(`calibrated ${calibrated} StashAway portfolio${calibrated === 1 ? '' : 's'} (auto-tracks live)`);
-    if (brokerSet > 0) bits.push(`${brokerSet} broker value${brokerSet === 1 ? '' : 's'}`);
+    if (brokerSet > 0) bits.push(`${brokerSet} broker account${brokerSet === 1 ? '' : 's'} synced`);
     if (touched > 0) bits.push(`${touched} holding${touched === 1 ? '' : 's'}`);
     toast(bits.length > 0 ? `Saved · ${bits.join(', ')}` : 'Cost basis saved');
   };
@@ -2498,8 +2596,44 @@ export function InvestmentsView() {
       {costOpen && (
         <Modal title="Sync with Broker / StashAway" onClose={() => setCostOpen(false)}>
           <p className="small muted" style={{ marginTop: 0 }}>
-            Enter your account&apos;s <strong>Current value</strong> and <strong>Profit / Loss</strong> directly from StashAway (or enter Total invested). OmniFlow automatically computes your Net Deposits (`Value − P&amp;L`) and calibrates robo sleeves so both Value and P&amp;L match 1:1.
+            Sync once via screenshot or numbers: market portfolios calibrate to track live quotes &amp; FX daily, while cash/MMF accounts compound their annual yield daily automatically.
           </p>
+          <div
+            className="subpanel"
+            style={{
+              marginBottom: 12,
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              borderColor: 'color-mix(in srgb, var(--accent) 40%, var(--line))',
+              background: 'var(--accent-soft)',
+            }}
+          >
+            <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--accent)' }}>
+                AI Auto-Fill from Screenshot
+              </div>
+              <div className="small muted" style={{ fontSize: 11.5 }}>
+                {scanMsg ?? 'Upload a StashAway / HATA screenshot and AI fills Value, P&L & APY automatically.'}
+              </div>
+            </div>
+            <label className="btn sm" style={{ cursor: aiScanning ? 'wait' : 'pointer', opacity: aiScanning ? 0.7 : 1 }}>
+              {aiScanning ? 'Scanning…' : 'Scan Screenshot'}
+              <input
+                type="file"
+                accept="image/*"
+                disabled={aiScanning}
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void scanBrokerImageFile(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </div>
           <div className="list" style={{ marginTop: 8 }}>
             {vault.accounts.map((a) => {
               const line = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
@@ -2509,10 +2643,21 @@ export function InvestmentsView() {
                 const parsed = parseFloat(valStr.trim());
                 return valStr.trim() !== '' && Number.isFinite(parsed) && parsed > 0 ? parsed : liveValue;
               })();
+              const hasParOnly = line ? line.lines.every((l) => isParClass(l.holding.assetClass)) : a.accountType === 'cash';
               return (
                 <div key={a.id} className="subpanel" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ fontWeight: 700 }}>{a.platformName} <span className="small muted">· live {formatMoney(liveValue, base)}</span></div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
+                  <div className="row" style={{ gap: 8 }}>
+                    <div style={{ fontWeight: 700 }}>
+                      {a.platformName} <span className="small muted">· live {formatMoney(liveValue, base)}</span>
+                    </div>
+                    {a.navFactor && a.navFactor > 0 && (
+                      <span className="chip sm ok">Auto-tracks live</span>
+                    )}
+                    {a.annualYieldPct && a.annualYieldPct > 0 && (
+                      <span className="chip sm ok">+{a.annualYieldPct}% p.a. auto</span>
+                    )}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
                     <label className="field" style={{ margin: 0 }}>
                       <span>Current value ({base})</span>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -2582,6 +2727,30 @@ export function InvestmentsView() {
                         placeholder="auto from Value − P&L"
                       />
                     </label>
+                    {hasParOnly && (
+                      <>
+                        <label className="field" style={{ margin: 0 }}>
+                          <span>Daily Yield (% p.a.)</span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="0.01"
+                            value={yieldDrafts[a.id] ?? ''}
+                            onChange={(e) => setYieldDrafts((d) => ({ ...d, [a.id]: e.target.value }))}
+                            placeholder="e.g. 3.40"
+                          />
+                        </label>
+                        <label className="field" style={{ margin: 0 }}>
+                          <span>Underlying Cur</span>
+                          <ThemedSelect
+                            value={brokerCurDrafts[a.id] ?? base}
+                            onChange={(v: string) => setBrokerCurDrafts((d) => ({ ...d, [a.id]: v }))}
+                            options={CURRENCIES.map((c) => ({ value: c.code, label: c.code }))}
+                            aria-label={`Underlying currency for ${a.platformName}`}
+                          />
+                        </label>
+                      </>
+                    )}
                   </div>
                 </div>
               );

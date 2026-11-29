@@ -8,6 +8,7 @@ import { useMemo, useState, useEffect, useRef } from 'react';
 import { useVaultStore } from '../store/store';
 import { useLiveData } from '../hooks/useLiveData';
 import { currencyInfo, formatMoney, EMERGENCY_DEFAULT } from '../domain/enums';
+import { fxService } from '../services';
 import type { SalaryPeriod } from '../domain/types';
 import { runRules, spendOverLastDays, summarizeDashboard, type DashboardSummary } from '../ai';
 import {
@@ -40,8 +41,13 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
   const salary = vault.salary ?? null;
 
   const pnl = useMemo(
-    () => (live.portfolio ? portfolioPnl(live.portfolio, vault.accounts, vault.contributions ?? []) : null),
-    [live.portfolio, vault.accounts, vault.contributions],
+    () =>
+      live.portfolio
+        ? portfolioPnl(live.portfolio, vault.accounts, vault.contributions ?? [], {
+            rateToBase: (c) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0),
+          })
+        : null,
+    [live.portfolio, live.fx, base, vault.accounts, vault.contributions],
   );
 
   // Net-worth hero: full assets − liabilities.

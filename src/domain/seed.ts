@@ -128,6 +128,23 @@ export function healVault(blob: VaultBlob): { blob: VaultBlob; changed: boolean 
         typeof a.brokerValueBase === 'number' && Number.isFinite(a.brokerValueBase) && a.brokerValueBase > 0
           ? a.brokerValueBase
           : undefined,
+      navFactor:
+        typeof a.navFactor === 'number' && Number.isFinite(a.navFactor) && a.navFactor > 0
+          ? a.navFactor
+          : undefined,
+      annualYieldPct:
+        typeof a.annualYieldPct === 'number' && Number.isFinite(a.annualYieldPct) && a.annualYieldPct > 0
+          ? a.annualYieldPct
+          : undefined,
+      brokerValueAt:
+        typeof a.brokerValueAt === 'number' && Number.isFinite(a.brokerValueAt) && a.brokerValueAt > 0
+          ? a.brokerValueAt
+          : undefined,
+      brokerCurrency: typeof a.brokerCurrency === 'string' && a.brokerCurrency ? a.brokerCurrency : undefined,
+      brokerRefFxRate:
+        typeof a.brokerRefFxRate === 'number' && Number.isFinite(a.brokerRefFxRate) && a.brokerRefFxRate > 0
+          ? a.brokerRefFxRate
+          : undefined,
     };
   });
 

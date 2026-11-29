@@ -108,11 +108,50 @@ export interface PortfolioPnl {
  *  brokerValueBase override (a manual pasted number) was removed because it
  *  could silently mask a real loss by overriding the live value.
  */
+/** Effective broker-synced value for an account, compounding any recorded
+ *  annual yield (e.g. StashAway Simple 3.40% p.a.) daily from `brokerValueAt`
+ *  and scaling by live FX when `brokerCurrency` differs from base. */
+export function effectiveBrokerValueBase(
+  acc: InvestmentAccount,
+  now: number = Date.now(),
+  rateToBase?: (currency: string) => number,
+): number | null {
+  const baseVal = acc.brokerValueBase;
+  if (!(typeof baseVal === 'number' && Number.isFinite(baseVal) && baseVal > 0)) return null;
+  let factor = 1;
+  if (
+    typeof acc.annualYieldPct === 'number' &&
+    Number.isFinite(acc.annualYieldPct) &&
+    acc.annualYieldPct > 0 &&
+    typeof acc.brokerValueAt === 'number' &&
+    Number.isFinite(acc.brokerValueAt) &&
+    acc.brokerValueAt > 0
+  ) {
+    const elapsedDays = Math.max(0, (now - acc.brokerValueAt) / 86_400_000);
+    factor *= Math.pow(1 + acc.annualYieldPct / 100, elapsedDays / 365);
+  }
+  if (
+    acc.brokerCurrency &&
+    rateToBase &&
+    typeof acc.brokerRefFxRate === 'number' &&
+    Number.isFinite(acc.brokerRefFxRate) &&
+    acc.brokerRefFxRate > 0
+  ) {
+    const curFx = rateToBase(acc.brokerCurrency);
+    if (Number.isFinite(curFx) && curFx > 0) {
+      factor *= curFx / acc.brokerRefFxRate;
+    }
+  }
+  return baseVal * factor;
+}
+
 export function portfolioPnl(
   summary: PortfolioSummary,
   accounts: InvestmentAccount[],
   contributions: Contribution[],
+  options?: { now?: number; rateToBase?: (currency: string) => number },
 ): PortfolioPnl {
+  const now = options?.now ?? Date.now();
   // Per-account capital from contributions only matters for accounts whose
   // manual initialDepositBase is missing but who received settled cycles.
   const capFromContribs = new Map<string, number>();
@@ -141,10 +180,7 @@ export function portfolioPnl(
     // user deleted all holdings. Note: unit-test fakeSummary fixtures pass
     // lines: [] with valueBase > 0, so checking BOTH keeps those working.
     const hasAssets = (l.lines?.length ?? 0) > 0 || quoteValue > 0;
-    const brokerValue =
-      hasAssets && Number.isFinite(acc.brokerValueBase) && (acc.brokerValueBase ?? 0) > 0
-        ? acc.brokerValueBase!
-        : null;
+    const brokerValue = hasAssets ? effectiveBrokerValueBase(acc, now, options?.rateToBase) : null;
     const valueBase = hasAssets ? (brokerValue ?? quoteValue) : 0;
     let capitalBase =
       Number.isFinite(acc.initialDepositBase) && (acc.initialDepositBase ?? 0) > 0
