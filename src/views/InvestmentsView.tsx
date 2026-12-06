@@ -18,7 +18,7 @@ import { AllocationPie, colorForClass, type PieSlice } from '../components/Alloc
 import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
 import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, effectiveBrokerValueBase, portfolioPnl } from '../insights';
-import { calibrateAccountNavFactor, calibrateRoboSleeves, valueInBase } from '../ai/portfolio';
+import { calibrateAccountNavFactor, calibrateRoboSleeves, planDepositHoldingSync, valueInBase } from '../ai/portfolio';
 import { parseBrokerScreenshot } from '../ai/brokerSync';
 import type { AccountLine } from '../ai/portfolio';
 import { CURRENCIES, currencyInfo, EMERGENCY_DEFAULT, FAMED_STRATEGIES, formatMoney } from '../domain/enums';
@@ -835,9 +835,96 @@ export function InvestmentsView() {
 
   const [depOpen, setDepOpen] = useState(false);
   const [depFocusId, setDepFocusId] = useState<string | null>(null);
+  const [depDrafts, setDepDrafts] = useState<Record<string, string>>({});
+  const [depAddDrafts, setDepAddDrafts] = useState<Record<string, string>>({});
+  const [depSyncHoldings, setDepSyncHoldings] = useState<Record<string, boolean>>({});
   const openDeposit = (focusAccountId?: string) => {
+    const seeds: Record<string, string> = {};
+    const addSeeds: Record<string, string> = {};
+    const syncSeeds: Record<string, boolean> = {};
+    for (const a of vault.accounts) {
+      const line = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
+      const curDep =
+        typeof a.initialDepositBase === 'number' && Number.isFinite(a.initialDepositBase) && a.initialDepositBase > 0
+          ? Math.round(a.initialDepositBase * 100) / 100
+          : (line && line.costBase > 0 ? Math.round(line.costBase * 100) / 100 : null);
+      seeds[a.id] = curDep != null ? String(curDep) : '';
+      addSeeds[a.id] = '';
+      syncSeeds[a.id] = (line?.lines.length ?? 0) > 0;
+    }
+    setDepDrafts(seeds);
+    setDepAddDrafts(addSeeds);
+    setDepSyncHoldings(syncSeeds);
     setDepFocusId(focusAccountId ?? null);
     setDepOpen(true);
+  };
+
+  const saveDeposits = () => {
+    const rateFn = (c: string) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0);
+    const now = Date.now();
+    let updatedAccounts = 0;
+    let updatedHoldings = 0;
+
+    for (const a of vault.accounts) {
+      const raw = (depDrafts[a.id] ?? '').trim();
+      const parsed = parseFloat(raw);
+      const line = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
+      const oldDep =
+        typeof a.initialDepositBase === 'number' && Number.isFinite(a.initialDepositBase) && a.initialDepositBase > 0
+          ? a.initialDepositBase
+          : (line?.costBase ?? 0);
+
+      if (raw === '') {
+        if (a.initialDepositBase != null) {
+          store.updateAccount(a.id, { initialDepositBase: undefined });
+          updatedAccounts++;
+        }
+        continue;
+      }
+      if (!Number.isFinite(parsed) || parsed <= 0) continue;
+
+      const changed = Math.abs(parsed - oldDep) >= 0.005;
+      if (!changed && a.initialDepositBase === parsed) continue;
+
+      const patch: Partial<InvestmentAccount> = { initialDepositBase: parsed };
+      const shouldSync = depSyncHoldings[a.id] !== false;
+      if (shouldSync && line && Math.abs(parsed - oldDep) >= 0.005) {
+        const effBroker = effectiveBrokerValueBase(a, now, rateFn);
+        const plan = planDepositHoldingSync({
+          account: a,
+          lines: line.lines,
+          oldDepositBase: oldDep,
+          newDepositBase: parsed,
+          baseCurrency: base,
+          rates: rateFn,
+          effectiveAccountValueBase: effBroker,
+        });
+        if (plan) {
+          for (const hp of plan.holdingPatches) {
+            store.updateHolding(hp.id, {
+              ...(hp.units !== undefined ? { units: hp.units } : {}),
+              ...(hp.averageEntryPrice !== undefined ? { averageEntryPrice: hp.averageEntryPrice } : {}),
+              ...(hp.refPrice !== undefined ? { refPrice: hp.refPrice } : {}),
+              ...(hp.refFxRate !== undefined ? { refFxRate: hp.refFxRate } : {}),
+            });
+            updatedHoldings++;
+          }
+          if (plan.nextBrokerValueBase !== undefined) {
+            patch.brokerValueBase = plan.nextBrokerValueBase;
+            patch.brokerValueAt = now;
+          }
+        }
+      }
+      store.updateAccount(a.id, patch);
+      updatedAccounts++;
+    }
+
+    setDepOpen(false);
+    if (updatedHoldings > 0) {
+      toast(`Saved · updated ${updatedAccounts} account${updatedAccounts === 1 ? '' : 's'} & ${updatedHoldings} holding${updatedHoldings === 1 ? '' : 's'}.`, 'ok');
+    } else if (updatedAccounts > 0) {
+      toast(`Saved amount put in for ${updatedAccounts} account${updatedAccounts === 1 ? '' : 's'}.`, 'ok');
+    }
   };
 
   const [costOpen, setCostOpen] = useState(false);
@@ -2563,32 +2650,114 @@ export function InvestmentsView() {
       {depOpen && (
         <Modal title="How much have you put in?" onClose={() => setDepOpen(false)}>
           <p className="small muted" style={{ marginTop: 0 }}>
-            Enter the total net deposits per account. Profit/loss is measured against this baseline.
+            Add a top-up or edit your total put in. OmniFlow automatically updates the holdings &amp; units inside the account so your portfolio value stays accurate.
           </p>
           <div className="list" style={{ marginTop: 8 }}>
-            {vault.accounts.map((a) => (
-              <div className="item" key={a.id} data-dep-focus={a.id === depFocusId ? '1' : undefined}>
-                <div className="grow">
-                  <div className="title">{a.platformName}</div>
-                  <div className="meta muted small">{a.accountType}</div>
-                </div>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  className={`dep-input${a.id === depFocusId ? ' focus' : ''}`}
-                  value={typeof a.initialDepositBase === 'number' ? String(a.initialDepositBase) : ''}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    store.updateAccount(a.id, { initialDepositBase: v.trim() === '' ? undefined : parseFloat(v) });
+            {vault.accounts.map((a) => {
+              const line = live.portfolio?.byAccount.find((l) => l.account.id === a.id);
+              const oldDep =
+                typeof a.initialDepositBase === 'number' && Number.isFinite(a.initialDepositBase) && a.initialDepositBase > 0
+                  ? a.initialDepositBase
+                  : (line?.costBase ?? 0);
+              const raw = (depDrafts[a.id] ?? '').trim();
+              const parsed = parseFloat(raw);
+              const newDep = raw !== '' && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+              const rateFn = (c: string) => (live.fx ? fxService.toBase(1, c, live.fx) : c === base ? 1 : 0);
+              const syncPreview = newDep != null && line && Math.abs(newDep - oldDep) >= 0.005
+                ? planDepositHoldingSync({
+                    account: a,
+                    lines: line.lines,
+                    oldDepositBase: oldDep,
+                    newDepositBase: newDep,
+                    baseCurrency: base,
+                    rates: rateFn,
+                    effectiveAccountValueBase: effectiveBrokerValueBase(a, Date.now(), rateFn),
+                  })
+                : null;
+              const isFocused = a.id === depFocusId;
+              return (
+                <div
+                  className="subpanel"
+                  key={a.id}
+                  data-dep-focus={isFocused ? '1' : undefined}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    borderColor: isFocused ? 'color-mix(in srgb, var(--accent) 55%, var(--line))' : undefined,
                   }}
-                  placeholder={base}
-                  aria-label={`Starting capital for ${a.platformName}`}
-                />
-              </div>
-            ))}
+                >
+                  <div className="row" style={{ gap: 8 }}>
+                    <div style={{ fontWeight: 700 }}>{a.platformName}</div>
+                    <span className="small muted">
+                      {a.accountType}
+                      {line && line.valueBase > 0 ? ` · now ${formatMoney(effectiveBrokerValueBase(a, Date.now(), rateFn) ?? line.valueBase, base)}` : ''}
+                    </span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: 8 }}>
+                    <label className="field" style={{ margin: 0 }}>
+                      <span>+ Top-up / Withdraw ({base})</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        value={depAddDrafts[a.id] ?? ''}
+                        onChange={(e) => {
+                          const addStr = e.target.value;
+                          setDepAddDrafts((d) => ({ ...d, [a.id]: addStr }));
+                          const addNum = parseFloat(addStr.trim());
+                          if (addStr.trim() === '') {
+                            setDepDrafts((d) => ({ ...d, [a.id]: oldDep > 0 ? String(Math.round(oldDep * 100) / 100) : '' }));
+                          } else if (Number.isFinite(addNum)) {
+                            const nextTotal = Math.max(0, Math.round((oldDep + addNum) * 100) / 100);
+                            setDepDrafts((d) => ({ ...d, [a.id]: nextTotal > 0 ? String(nextTotal) : '' }));
+                          }
+                        }}
+                        placeholder="e.g. 2000 or -500"
+                      />
+                    </label>
+                    <label className="field" style={{ margin: 0 }}>
+                      <span>Total put in ({base})</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        className={`dep-input${isFocused ? ' focus' : ''}`}
+                        value={depDrafts[a.id] ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setDepDrafts((d) => ({ ...d, [a.id]: v }));
+                          const p = parseFloat(v.trim());
+                          if (v.trim() !== '' && Number.isFinite(p) && oldDep >= 0) {
+                            const delta = Math.round((p - oldDep) * 100) / 100;
+                            setDepAddDrafts((d) => ({ ...d, [a.id]: delta !== 0 ? String(delta) : '' }));
+                          } else {
+                            setDepAddDrafts((d) => ({ ...d, [a.id]: '' }));
+                          }
+                        }}
+                        placeholder={base}
+                        aria-label={`Starting capital for ${a.platformName}`}
+                      />
+                    </label>
+                  </div>
+                  {syncPreview && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-2)', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={depSyncHoldings[a.id] !== false}
+                        onChange={(e) => setDepSyncHoldings((s) => ({ ...s, [a.id]: e.target.checked }))}
+                        style={{ width: 'auto', margin: 0 }}
+                      />
+                      <span>
+                        Also update holdings automatically: <strong style={{ color: 'var(--accent)' }}>{syncPreview.summaryText}</strong>
+                      </span>
+                    </label>
+                  )}
+                </div>
+              );
+            })}
           </div>
-          <div className="row" style={{ marginTop: 14 }}>
-            <button className="btn sm" style={{ flex: 1 }} onClick={() => setDepOpen(false)}>Done</button>
+          <div className="row" style={{ marginTop: 14, gap: 8 }}>
+            <button className="btn sm" style={{ flex: 1 }} onClick={saveDeposits}>Save</button>
+            <button className="btn ghost sm" onClick={() => setDepOpen(false)}>Cancel</button>
           </div>
         </Modal>
       )}

@@ -9,7 +9,7 @@
 // ============================================================================
 
 import { describe, expect, it } from 'vitest';
-import { valueInBase, buildPortfolio, calibrateRoboSleeves, calibrateAccountNavFactor } from '../src/ai/portfolio';
+import { valueInBase, buildPortfolio, calibrateRoboSleeves, calibrateAccountNavFactor, planDepositHoldingSync } from '../src/ai/portfolio';
 import { effectiveBrokerValueBase } from '../src/insights/autoinvest';
 import { matchBrokerAccount } from '../src/ai/brokerSync';
 import { fxService } from '../src/services/fx';
@@ -470,5 +470,46 @@ describe('buildPortfolio — StashAway-style allocation sleeves', () => {
     expect(matchBrokerAccount('Monthly Portofolio', accounts)?.id).toBe('1');
     expect(matchBrokerAccount('4 Months Emergency Funds (Earning 3.40% p.a.)', accounts)?.id).toBe('2');
     expect(matchBrokerAccount('2 Months Emergency Funds (USD Cash Yield)', accounts)?.id).toBe('3');
+  });
+
+  it('planDepositHoldingSync adds new units and adjusts weighted entry price when Put in increases on HATA BTC', () => {
+    const hata: InvestmentAccount = {
+      id: 'acc-hata',
+      platformName: 'HATA',
+      accountType: 'crypto',
+      baseCurrencyValue: 0,
+      lastUpdated: 0,
+      initialDepositBase: 9_049.87,
+    };
+    const btc: InvestmentHolding = {
+      id: 'h-btc',
+      accountId: 'acc-hata',
+      symbol: 'BTCMYR',
+      assetClass: 'crypto',
+      holdingCurrency: 'MYR',
+      units: 0.025,
+      averageEntryPrice: 361_994.8,
+      currentPriceLocal: 234_319.2,
+      currentPriceBase: 234_319.2,
+    };
+    const q: Record<string, QuoteSnapshot> = {
+      BTCMYR: { symbol: 'BTCMYR', assetClass: 'crypto', price: 234_319.2, currency: 'MYR', asOf: 0, source: 'coingecko' },
+    };
+    const before = buildPortfolio([hata], [btc], q, 'MYR', ratesOf(myrFx(4.12)));
+    const plan = planDepositHoldingSync({
+      account: hata,
+      lines: before.byAccount[0].lines,
+      oldDepositBase: 9_049.87,
+      newDepositBase: 11_049.87,
+      baseCurrency: 'MYR',
+      rates: ratesOf(myrFx(4.12)),
+    })!;
+    expect(plan).not.toBeNull();
+    expect(plan.holdingPatches).toHaveLength(1);
+    const updatedBtc = { ...btc, ...plan.holdingPatches[0] };
+    expect(updatedBtc.units).toBeGreaterThan(btc.units);
+    const after = buildPortfolio([{ ...hata, initialDepositBase: 11_049.87 }], [updatedBtc], q, 'MYR', ratesOf(myrFx(4.12)));
+    expect(after.byAccount[0].valueBase).toBeCloseTo(before.byAccount[0].valueBase + 2_000, 1);
+    expect(after.byAccount[0].pnlBase!).toBeCloseTo(before.byAccount[0].pnlBase!, 1);
   });
 });

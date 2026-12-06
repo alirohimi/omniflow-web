@@ -313,4 +313,152 @@ export function calibrateAccountNavFactor(
   return Number.isFinite(nextFactor) && nextFactor > 0 ? nextFactor : null;
 }
 
+export interface DepositSyncHoldingPatch {
+  id: string;
+  units?: number;
+  averageEntryPrice?: number;
+  refPrice?: number;
+  refFxRate?: number;
+}
+
+export interface DepositSyncPlan {
+  holdingPatches: DepositSyncHoldingPatch[];
+  nextBrokerValueBase?: number;
+  summaryText: string;
+}
+
+/**
+ * When a user changes an account's `Put in` (net deposit) amount by
+ * `delta = newDepositBase - oldDepositBase`, compute the matching updates to
+ * the holdings inside that account so units, weighted average entry price,
+ * robo sleeves, and cash reserves stay in sync with the new money put in.
+ */
+export function planDepositHoldingSync(args: {
+  account: InvestmentAccount;
+  lines: HoldingLine[];
+  oldDepositBase: number;
+  newDepositBase: number;
+  baseCurrency: string;
+  rates: (code: string) => number;
+  effectiveAccountValueBase?: number | null;
+}): DepositSyncPlan | null {
+  const { account, lines, oldDepositBase, newDepositBase, baseCurrency, rates, effectiveAccountValueBase } = args;
+  const deltaBase = newDepositBase - oldDepositBase;
+  if (!Number.isFinite(deltaBase) || Math.abs(deltaBase) < 0.005) return null;
+  if (lines.length === 0) {
+    if (typeof account.brokerValueBase === 'number' && Number.isFinite(account.brokerValueBase) && account.brokerValueBase > 0) {
+      const curB = effectiveAccountValueBase && effectiveAccountValueBase > 0 ? effectiveAccountValueBase : account.brokerValueBase;
+      const nextB = curB + deltaBase;
+      if (nextB > 0) {
+        return {
+          holdingPatches: [],
+          nextBrokerValueBase: Math.round(nextB * 100) / 100,
+          summaryText: `Sync balance by ${deltaBase >= 0 ? '+' : ''}${Math.round(deltaBase * 100) / 100} ${baseCurrency}`,
+        };
+      }
+    }
+    return null;
+  }
+
+  const holdingPatches: DepositSyncHoldingPatch[] = [];
+  const summaryParts: string[] = [];
+
+  const hasAlloc = account.accountType === 'robo' && lines.some((l) => l.holding.isAllocation);
+  if (hasAlloc) {
+    for (const l of lines) {
+      const h = l.holding;
+      if (!h.isAllocation) continue;
+      const weight = (h.allocationPct ?? 0) / 100;
+      if (!(weight > 0)) continue;
+      const isPar = h.assetClass === 'cash' || h.assetClass === 'mmf';
+      const newUnits = Math.max(0, Math.round(weight * newDepositBase * 100) / 100);
+      if (isPar) {
+        holdingPatches.push({ id: h.id, units: newUnits });
+        summaryParts.push(`${h.symbol} ${deltaBase >= 0 ? '+' : ''}${Math.round(weight * deltaBase * 100) / 100}`);
+        continue;
+      }
+      const oldSliceVal = l.valueBase > 0 ? l.valueBase : weight * Math.max(0, oldDepositBase);
+      const newSliceVal = Math.max(0.01, oldSliceVal + weight * deltaBase);
+      const qCur = l.quote?.currency ?? h.holdingCurrency;
+      const curFxRaw = qCur === baseCurrency ? 1 : rates(qCur);
+      const curFx = Number.isFinite(curFxRaw) && curFxRaw > 0 ? curFxRaw : 1;
+      const refFx = h.refFxRate && h.refFxRate > 0 ? h.refFxRate : (qCur !== baseCurrency ? curFx : undefined);
+      const fxScale = refFx && refFx > 0 ? curFx / refFx : 1;
+      const livePrice =
+        l.quote && Number.isFinite(l.quote.price) && l.quote.price > 0
+          ? l.quote.price
+          : (Number.isFinite(h.refPrice) && (h.refPrice ?? 0) > 1 ? h.refPrice! : 0);
+      const patch: DepositSyncHoldingPatch = { id: h.id, units: newUnits };
+      if (livePrice > 0) {
+        patch.refPrice = livePrice * fxScale * ((weight * newDepositBase) / newSliceVal);
+        if (refFx) patch.refFxRate = refFx;
+      }
+      holdingPatches.push(patch);
+      summaryParts.push(`${h.symbol} ${deltaBase >= 0 ? '+' : ''}${Math.round(weight * deltaBase * 100) / 100}`);
+    }
+  } else {
+    const totalVal = lines.reduce((s, l) => s + (l.ok && l.valueBase > 0 ? l.valueBase : 0), 0);
+    const navScale =
+      typeof account.navFactor === 'number' && Number.isFinite(account.navFactor) && account.navFactor > 0
+        ? account.navFactor
+        : 1;
+    for (const l of lines) {
+      const h = l.holding;
+      const weight = totalVal > 0 ? ((l.ok && l.valueBase > 0 ? l.valueBase : 0) / totalVal) : (1 / lines.length);
+      if (!(weight > 0)) continue;
+      const shareBase = deltaBase * weight;
+      const isPar = h.assetClass === 'cash' || h.assetClass === 'mmf';
+      const cur = isPar ? h.holdingCurrency : (l.quote?.currency ?? h.holdingCurrency);
+      const toBaseRaw = cur === baseCurrency ? 1 : rates(cur);
+      const toBase = Number.isFinite(toBaseRaw) && toBaseRaw > 0 ? toBaseRaw : 1;
+      const shareLocal = shareBase / toBase;
+      const unitPriceLocal = isPar
+        ? 1
+        : (l.quote?.price && l.quote.price > 0
+            ? l.quote.price
+            : (Number.isFinite(h.currentPriceLocal) && h.currentPriceLocal > 0
+                ? h.currentPriceLocal
+                : (l.ok && h.units > 0 && l.valueLocal > 0
+                    ? l.valueLocal / (h.units * navScale)
+                    : (Number.isFinite(h.averageEntryPrice) && h.averageEntryPrice > 0 ? h.averageEntryPrice : 0))));
+      if (!(unitPriceLocal > 0)) continue;
+      const effPriceLocal = unitPriceLocal * (isPar ? 1 : navScale);
+      const addUnits = shareLocal / effPriceLocal;
+      const rawNextUnits = Math.max(0, h.units + addUnits);
+      const decimals = isPar ? 2 : h.assetClass === 'crypto' ? 8 : 6;
+      const roundMul = Math.pow(10, decimals);
+      const nextUnits = Math.round(rawNextUnits * roundMul) / roundMul;
+      const patch: DepositSyncHoldingPatch = { id: h.id, units: nextUnits };
+      if (!isPar && deltaBase > 0 && h.units >= 0 && nextUnits > 0) {
+        const oldEntry = Number.isFinite(h.averageEntryPrice) && h.averageEntryPrice > 0 ? h.averageEntryPrice : unitPriceLocal;
+        const oldCostLocal = Math.max(0, h.units) * oldEntry;
+        const addedCostLocal = Math.max(0, addUnits) * effPriceLocal;
+        const nextEntry = (oldCostLocal + addedCostLocal) / nextUnits;
+        if (Number.isFinite(nextEntry) && nextEntry > 0) {
+          patch.averageEntryPrice = Math.round(nextEntry * 10000) / 10000;
+        }
+      }
+      holdingPatches.push(patch);
+      const unitTxt = isPar
+        ? `${shareBase >= 0 ? '+' : ''}${Math.round(shareBase * 100) / 100} ${h.symbol}`
+        : `${addUnits >= 0 ? '+' : ''}${Math.abs(addUnits) >= 1 ? addUnits.toFixed(2) : addUnits.toFixed(4)} ${h.symbol}`;
+      summaryParts.push(unitTxt);
+    }
+  }
+
+  let nextBrokerValueBase: number | undefined;
+  if (typeof account.brokerValueBase === 'number' && Number.isFinite(account.brokerValueBase) && account.brokerValueBase > 0) {
+    const curB = effectiveAccountValueBase && effectiveAccountValueBase > 0 ? effectiveAccountValueBase : account.brokerValueBase;
+    const nextB = curB + deltaBase;
+    if (nextB > 0) nextBrokerValueBase = Math.round(nextB * 100) / 100;
+  }
+
+  if (holdingPatches.length === 0 && nextBrokerValueBase === undefined) return null;
+  return {
+    holdingPatches,
+    nextBrokerValueBase,
+    summaryText: summaryParts.join(' · ') || `Update holdings (${deltaBase >= 0 ? '+' : ''}${Math.round(deltaBase * 100) / 100} ${baseCurrency})`,
+  };
+}
+
 export const __test = { valueInBase, buildPortfolio };
