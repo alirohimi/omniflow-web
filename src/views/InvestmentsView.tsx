@@ -2839,10 +2839,10 @@ export function InvestmentsView() {
                             setBrokerValueDrafts((d) => ({ ...d, [a.id]: v }));
                             const bNum = parseFloat(v.trim());
                             const effectiveVal = v.trim() !== '' && Number.isFinite(bNum) && bNum > 0 ? bNum : liveValue;
-                            const pNum = parseFloat((pnlDrafts[a.id] ?? '').trim());
-                            if (Number.isFinite(pNum) && effectiveVal > 0) {
-                              const nextCost = Math.round((effectiveVal - pNum) * 100) / 100;
-                              if (nextCost > 0) setCostDrafts((d) => ({ ...d, [a.id]: String(nextCost) }));
+                            const cNum = parseFloat((costDrafts[a.id] ?? '').trim());
+                            if (Number.isFinite(cNum) && cNum > 0 && effectiveVal > 0) {
+                              const nextPnl = Math.round((effectiveVal - cNum) * 100) / 100;
+                              setPnlDrafts((d) => ({ ...d, [a.id]: String(nextPnl) }));
                             }
                           }}
                           placeholder={liveValue > 0 ? `Live: ${Math.round(liveValue * 100) / 100}` : 'e.g. 47171.40'}
@@ -2852,7 +2852,14 @@ export function InvestmentsView() {
                           <button
                             type="button"
                             className="btn ghost sm"
-                            onClick={() => setBrokerValueDrafts((d) => ({ ...d, [a.id]: '' }))}
+                            onClick={() => {
+                              setBrokerValueDrafts((d) => ({ ...d, [a.id]: '' }));
+                              const cNum = parseFloat((costDrafts[a.id] ?? '').trim());
+                              if (Number.isFinite(cNum) && cNum > 0 && liveValue > 0) {
+                                const nextPnl = Math.round((liveValue - cNum) * 100) / 100;
+                                setPnlDrafts((d) => ({ ...d, [a.id]: String(nextPnl) }));
+                              }
+                            }}
                             title="Clear manual broker value override and track live quotes"
                           >
                             Live
