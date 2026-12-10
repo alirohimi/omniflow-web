@@ -71,6 +71,8 @@ export function SettingsView() {
   const [defProvider, setDefProvider] = useState<LLMProvider>(store.defaultLlm?.provider ?? 'none');
   const [defKey, setDefKey] = useState('');
   const [defModel, setDefModel] = useState('');
+  // 'openai-compat' only: the endpoint's base URL (e.g. https://openrouter.ai/api/v1).
+  const [defBaseUrl, setDefBaseUrl] = useState('');
   // A key already sits in the platform-default row; show it masked so the
   // admin does not re-type it and can read the active model.
   const [defKeyMasked, setDefKeyMasked] = useState(false);
@@ -93,6 +95,7 @@ export function SettingsView() {
     if (!def) return;
     setDefProvider(def.provider);
     setDefModel(def.model ?? '');
+    setDefBaseUrl(def.base_url ?? '');
     setDefKeyMasked(def.provider !== 'none' && !!def.api_key);
   }, [store.defaultLlm]);
 
@@ -107,7 +110,12 @@ export function SettingsView() {
     }
     setTesting(true);
     setTestResult(null);
-    const result = await probeLlm({ provider: defProvider, apiKey: keySource, model: defModel.trim() || undefined });
+    const result = await probeLlm({
+      provider: defProvider,
+      apiKey: keySource,
+      model: defModel.trim() || undefined,
+      baseUrl: defBaseUrl.trim() || (store.defaultLlm?.base_url || undefined),
+    });
     setTestResult(result);
     setTesting(false);
   };
@@ -155,7 +163,7 @@ export function SettingsView() {
       }
       // Re-save with the existing key unchanged (fingerprint it, keep it verbatim).
       const existingFinger = store.defaultLlm!.key_finger || (await fingerprintSecret(existing).catch(() => ''));
-      const okReuse = await store.adminSetLlmDefault(defProvider, existing, defModel.trim(), existingFinger);
+      const okReuse = await store.adminSetLlmDefault(defProvider, existing, defModel.trim(), existingFinger, defBaseUrl.trim());
       setDefBusy(false);
       if (okReuse) {
         setAdminMsg(
@@ -169,7 +177,7 @@ export function SettingsView() {
       return;
     }
     const finger = await fingerprintSecret(k);
-    const ok = await store.adminSetLlmDefault(defProvider, k, defModel.trim(), finger);
+    const ok = await store.adminSetLlmDefault(defProvider, k, defModel.trim(), finger, defBaseUrl.trim());
     setDefBusy(false);
     if (ok) {
       setAdminMsg(
@@ -545,6 +553,7 @@ export function SettingsView() {
                     else if (next === 'openai' && !defModel.startsWith('gpt-')) setDefModel('gpt-4o-mini');
                     else if (next === 'anthropic' && !defModel.startsWith('claude-')) setDefModel('claude-sonnet-4-20250514');
                     else if (next === 'adacode' && !defModel.startsWith('adacode-')) setDefModel('adacode-3.0-flash');
+                    else if (next === 'openai-compat') setTestResult(null);
                   }}
                   options={[
                     { value: 'none', label: 'None (on-device rules)' },
@@ -552,6 +561,7 @@ export function SettingsView() {
                     { value: 'openai', label: 'OpenAI' },
                     { value: 'anthropic', label: 'Anthropic' },
                     { value: 'adacode', label: 'adaCode' },
+                    { value: 'openai-compat', label: 'OpenAI Compatible (custom endpoint)' },
                   ]}
                   aria-label="LLM provider"
                 />
@@ -559,6 +569,22 @@ export function SettingsView() {
 
               {defProvider !== 'none' && (
                 <>
+                  {defProvider === 'openai-compat' && (
+                    <label className="field">
+                      <span>Base URL (OpenAI-compatible endpoint)</span>
+                      <input
+                        value={defBaseUrl}
+                        onChange={(e) => setDefBaseUrl(e.target.value)}
+                        placeholder="https://openrouter.ai/api/v1"
+                        autoComplete="off"
+                      />
+                      <span className="muted small" style={{ marginTop: 4 }}>
+                        Works with OpenRouter, Groq, DeepSeek, LM Studio, Ollama, vLLM — any
+                        server exposing <code>/chat/completions</code>. A bare host gets
+                        <code> /v1</code> appended automatically.
+                      </span>
+                    </label>
+                  )}
                   <label className="field">
                     <span>
                       {defProvider === 'gemini' ? 'Gemini API Key (AI Studio)' : 'API Key'}
@@ -602,7 +628,9 @@ export function SettingsView() {
                             ? 'gpt-4o-mini'
                             : defProvider === 'anthropic'
                               ? 'claude-sonnet-4-20250514'
-                              : 'adacode-3.0-flash'
+                              : defProvider === 'adacode'
+                                ? 'adacode-3.0-flash'
+                                : 'provider-specific, e.g. meta-llama/llama-3.3-70b-instruct'
                       }
                     />
                   </label>

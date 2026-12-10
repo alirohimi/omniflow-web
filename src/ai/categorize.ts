@@ -86,6 +86,10 @@ export interface LLMConfig {
   provider: LLMProvider;
   apiKey: string;
   model?: string;
+  /** 'openai-compat' only: base URL of the OpenAI-compatible endpoint, e.g.
+   *  https://openrouter.ai/api/v1, https://api.groq.com/openai/v1,
+   *  http://localhost:11434/v1. Falls back to the OpenAI API when empty. */
+  baseUrl?: string;
 }
 
 /** Bounded LLM response size so a provider's own output can never stall or
@@ -324,6 +328,46 @@ export async function callLLM(
       );
     }
     if (!res.ok) throw new Error(`adacode ${res.status}: ${await apiErrorBody(res)}`);
+    const j = await res.json();
+    return j?.choices?.[0]?.message?.content ?? '';
+  }
+
+  if (cfg.provider === 'openai-compat') {
+    // OpenAI-compatible custom endpoint (OpenRouter, Groq, DeepSeek, LM
+    // Studio, Ollama, vLLM, …). Bearer key, /chat/completions, OpenAI-shaped
+    // request/response incl. response_format json_mode and image_url blocks.
+    // The base URL comes from the platform-default row (base_url); normalize
+    // it so both "https://host/v1" and bare "https://host" forms work.
+    const model = cfg.model?.trim() || 'gpt-4o-mini';
+    const rawBase = (cfg.baseUrl ?? '').trim() || 'https://api.openai.com/v1';
+    const clean = rawBase.replace(/\/+$/, '');
+    const url = /\/v\d+(?:beta)?$/.test(clean)
+      ? `${clean}/chat/completions`
+      : `${clean}/v1/chat/completions`;
+    const content: unknown = imgs.length === 0
+      ? user
+      : [
+          { type: 'text', text: user },
+          ...imgs.map((d) => ({ type: 'image_url', image_url: { url: d } })),
+        ];
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: maxTokens,
+        ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        messages: [
+          { role: 'system', content: sys },
+          { role: 'user', content },
+        ],
+      }),
+    });
+    if (!res.ok) throw new Error(`openai-compat ${res.status}: ${await apiErrorBody(res)}`);
     const j = await res.json();
     return j?.choices?.[0]?.message?.content ?? '';
   }

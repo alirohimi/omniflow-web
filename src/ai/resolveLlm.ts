@@ -57,7 +57,12 @@ export function resolveLlmConfig(args: ResolveArgs): LLMConfig | null {
   // No per-user BYOK key and no per-user admin lock.
   const def = args.defaultLlm;
   if (def && def.provider !== 'none' && def.api_key) {
-    return { provider: def.provider, apiKey: def.api_key, model: def.model?.trim() || undefined };
+    return {
+      provider: def.provider,
+      apiKey: def.api_key,
+      model: def.model?.trim() || undefined,
+      baseUrl: def.base_url?.trim() || undefined,
+    };
   }
   // No shared admin row (or it's 'none'): during the testing phase, fall back
   // to the built-in adaCode default so every user gets LLM features.
