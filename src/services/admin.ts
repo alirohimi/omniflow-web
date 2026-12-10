@@ -64,6 +64,8 @@ export interface LlmPolicyRow {
   model: string;
   /** 'openai-compat' only: base URL of the endpoint (0006 migration). */
   base_url?: string;
+  /** Reasoning effort: 'low' | 'medium' | 'high' (0007 migration). */
+  thinking?: string;
   key_finger: string;
   updated_at: string;
 }
@@ -235,6 +237,7 @@ export async function setLlmPolicy(
   model: string,
   keyFinger: string,
   baseUrl: string = '',
+  thinking: string = '',
 ): Promise<boolean> {
   if (!isCloudEnabled()) return false;
   const sb = getSupabase()!;
@@ -244,6 +247,7 @@ export async function setLlmPolicy(
     api_key: apiKey,
     model: model || '',
     base_url: baseUrl || '',
+    thinking: thinking || 'medium',
     key_finger: keyFinger || '',
     set_by: actorUserId,
   });
@@ -304,6 +308,8 @@ export interface DefaultLlmRow {
   model: string;
   /** 'openai-compat' only: base URL of the endpoint (0006 migration). */
   base_url?: string;
+  /** Reasoning effort: 'low' | 'medium' | 'high' (0007 migration). */
+  thinking?: string;
   key_finger: string;
   updated_at: string;
 }
@@ -318,7 +324,7 @@ export async function getDefaultLlm(userId: string): Promise<DefaultLlmRow | und
   const sb = getSupabase()!;
   const { data, error } = await sb
     .from(T.llmDefault)
-    .select('provider, api_key, model, base_url, key_finger, updated_at')
+    .select('provider, api_key, model, base_url, thinking, key_finger, updated_at')
     .eq('row_id', 'default')
     .maybeSingle();
   if (error) {
@@ -337,6 +343,7 @@ export async function setDefaultLlm(
   model: string,
   keyFinger: string,
   baseUrl: string = '',
+  thinking: string = '',
 ): Promise<boolean> {
   if (!isCloudEnabled()) return false;
   const sb = getSupabase()!;
@@ -346,6 +353,7 @@ export async function setDefaultLlm(
     api_key: apiKey,
     model: model || '',
     base_url: baseUrl || '',
+    thinking: thinking || 'medium',
     key_finger: keyFinger || '',
     set_by: actorUserId,
   });
@@ -367,7 +375,7 @@ export async function applyDefaultLlmToUser(
   def: DefaultLlmRow,
 ): Promise<boolean> {
   if (!def || def.provider === 'none' || !def.api_key) return true; // nothing to apply
-  return setLlmPolicy(actorUserId, targetUserId, def.provider, def.api_key, def.model, def.key_finger, def.base_url ?? '');
+  return setLlmPolicy(actorUserId, targetUserId, def.provider, def.api_key, def.model, def.key_finger, def.base_url ?? '', def.thinking ?? 'medium');
 }
 
 // ---- admin data wipe --------------------------------------------------------------

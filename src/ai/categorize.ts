@@ -11,7 +11,7 @@
 // which engine produced the category.
 // ============================================================================
 
-import type { AITier, Category, LLMProvider } from '../domain/types';
+import type { AITier, Category, LLMProvider, ThinkingLevel } from '../domain/types';
 
 export interface CategorizeInput {
   merchant: string;
@@ -90,6 +90,9 @@ export interface LLMConfig {
    *  https://openrouter.ai/api/v1, https://api.groq.com/openai/v1,
    *  http://localhost:11434/v1. Falls back to the OpenAI API when empty. */
   baseUrl?: string;
+  /** Platform-level reasoning effort (admin-set): low | medium | high.
+   *  Mapped to each provider's native thinking control where supported. */
+  thinking?: ThinkingLevel;
 }
 
 /** Bounded LLM response size so a provider's own output can never stall or
@@ -175,6 +178,14 @@ async function apiErrorBody(res: Response): Promise<string> {
   }
 }
 
+/** reasoning_effort is only accepted by OpenAI reasoning models (o1/o3/o4/
+ *  gpt-5); sending it for e.g. gpt-4o is a 400 — so gate it on the model
+ *  name. Other models rely on the coach's prompt-level thinking style. */
+function openaiReasoningEffort(model: string, level?: ThinkingLevel): Record<string, unknown> {
+  if (!level || !/(^|\/)(o[134](-|$)|gpt-5)/.test(model)) return {};
+  return { reasoning_effort: level };
+}
+
 export async function callLLM(
   cfg: LLMConfig,
   sys: string,
@@ -199,6 +210,17 @@ export async function callLLM(
           }),
           { type: 'text', text: user },
         ];
+    // Platform thinking level → Anthropic extended thinking. max_tokens must
+    // exceed the thinking budget, and temperature must be 1 (API default).
+    const level = cfg.thinking ?? 'medium';
+    const budget = { low: 2048, medium: 8192, high: 16384 }[level];
+    const body: Record<string, unknown> = {
+      model,
+      max_tokens: Math.max(maxTokens, budget + 1024),
+      system: sys,
+      messages: [{ role: 'user', content }],
+      thinking: { type: 'enabled', budget_tokens: budget },
+    };
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
@@ -207,16 +229,16 @@ export async function callLLM(
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true',
       },
-      body: JSON.stringify({
-        model,
-        max_tokens: maxTokens,
-        system: sys,
-        messages: [{ role: 'user', content }],
-      }),
+      body: JSON.stringify(body),
     });
     if (!res.ok) throw new Error(`anthropic ${res.status}: ${await apiErrorBody(res)}`);
     const j = await res.json();
-    return j?.content?.[0]?.text ?? '';
+    // With extended thinking enabled, content[0] is the thinking block —
+    // the ANSWER is the first type:'text' block (thinking off: content[0]).
+    const firstText = Array.isArray(j?.content)
+      ? (j.content.find((b: { type?: string }) => b?.type === 'text')?.text ?? '')
+      : '';
+    return firstText || (j?.content?.[0]?.text ?? '');
   }
 
   if (cfg.provider === 'gemini') {
@@ -237,7 +259,7 @@ export async function callLLM(
       const m = d.match(/^data:([^;]+);base64,(.*)$/);
       parts.push({ inline_data: { mime_type: m?.[1] ?? 'image/jpeg', data: m?.[2] ?? d } });
     }
-    const body = JSON.stringify({
+    const body: Record<string, unknown> = {
       contents: [{ role: 'user', parts }],
       systemInstruction: { parts: [{ text: sys }] },
       generationConfig: {
@@ -245,7 +267,13 @@ export async function callLLM(
         maxOutputTokens: maxTokens,
         ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
       },
-    });
+    };
+    // Platform thinking level → Gemini thinkingConfig thinkingBudget. Only
+    // sent for models that support thinking (2.5+/3.x) — older ones 400 on it.
+    if (cfg.thinking && /^gemini-(2\.5|[3-9])/.test(model)) {
+      const budget = { low: 1024, medium: 8192, high: 24576 }[cfg.thinking];
+      (body.generationConfig as Record<string, unknown>).thinkingConfig = { thinkingBudget: budget };
+    }
     // The free tier sheds load with 503 "high demand" and 429 rate limits;
     // both are transient, so retry with backoff before declaring failure.
     // Bounded so a permanently-unavailable model still fails fast-ish.
@@ -254,7 +282,7 @@ export async function callLLM(
       res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey },
-        body,
+        body: JSON.stringify(body),
       });
       if (res.ok || !(res.status === 503 || res.status === 429) || attempt >= 2) break;
       await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
@@ -361,6 +389,7 @@ export async function callLLM(
         temperature: 0,
         max_tokens: maxTokens,
         ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+        ...openaiReasoningEffort(model, cfg.thinking),
         messages: [
           { role: 'system', content: sys },
           { role: 'user', content },
@@ -391,6 +420,7 @@ export async function callLLM(
       temperature: 0,
       max_tokens: maxTokens,
       ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      ...openaiReasoningEffort(model, cfg.thinking),
       messages: [
         { role: 'system', content: sys },
         { role: 'user', content },

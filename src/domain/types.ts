@@ -153,6 +153,13 @@ export interface InvestmentHolding {
  *  DeepSeek, LM Studio, Ollama, vLLM, …) configured with a custom base URL. */
 export type LLMProvider = 'none' | 'openai' | 'anthropic' | 'gemini' | 'adacode' | 'openai-compat';
 
+/** Reasoning effort for the AI engine, set once at the platform level (admin).
+ *  'low' = fast/concise; 'medium' = balanced; 'high' = thorough. Maps to each
+ *  provider's native thinking control (Gemini thinkingBudget, OpenAI
+ *  reasoning_effort, Anthropic extended thinking) and to the coach's answer
+ *  style (low = answer-first "fast" replies, medium/high = show reasoning). */
+export type ThinkingLevel = 'low' | 'medium' | 'high';
+
 /** Periodic cadence for budgets, recurring charges, and liability payments. */
 export type BudgetPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly';
 

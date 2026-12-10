@@ -307,6 +307,7 @@ export interface VaultStore {
     model: string,
     keyFinger: string,
     baseUrl?: string,
+    thinking?: string,
   ) => Promise<boolean>;
   /** Admin-only: clear a user's LLM policy (fully unlock their LLM section). */
   adminClearLlm: (targetUserId: string) => Promise<boolean>;
@@ -325,6 +326,7 @@ export interface VaultStore {
     model: string,
     keyFinger: string,
     baseUrl?: string,
+    thinking?: string,
   ) => Promise<boolean>;
   /** Admin-only: apply the platform default to one member's personal policy row. */
   adminApplyDefault: (targetUserId: string) => Promise<boolean>;
@@ -1711,9 +1713,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       model: string,
       keyFinger: string,
       baseUrl: string = '',
+      thinking: string = '',
     ): Promise<boolean> => {
       if (!adminUserKey) return false;
-      const ok = await adminSetLlmPolicy(adminUserKey, targetUserId, provider, apiKey, model, keyFinger, baseUrl);
+      const ok = await adminSetLlmPolicy(adminUserKey, targetUserId, provider, apiKey, model, keyFinger, baseUrl, thinking);
       // If the admin is editing their own row, refresh local policy too.
       if (targetUserId === adminUserKey) void adminRefresh();
       return ok;
@@ -1728,9 +1731,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       model: string,
       keyFinger: string,
       baseUrl: string = '',
+      thinking: string = '',
     ): Promise<boolean> => {
       if (!adminUserKey) return false;
-      const ok = await adminSetDefaultLlm(adminUserKey, provider, apiKey, model, keyFinger, baseUrl);
+      const ok = await adminSetDefaultLlm(adminUserKey, provider, apiKey, model, keyFinger, baseUrl, thinking);
       if (ok) void adminRefresh();
       return ok;
     },

@@ -57,11 +57,15 @@ export function resolveLlmConfig(args: ResolveArgs): LLMConfig | null {
   // No per-user BYOK key and no per-user admin lock.
   const def = args.defaultLlm;
   if (def && def.provider !== 'none' && def.api_key) {
+    const thinking = (['low', 'medium', 'high'] as const).includes(def.thinking as 'low')
+      ? (def.thinking as 'low' | 'medium' | 'high')
+      : 'medium';
     return {
       provider: def.provider,
       apiKey: def.api_key,
       model: def.model?.trim() || undefined,
       baseUrl: def.base_url?.trim() || undefined,
+      thinking,
     };
   }
   // No shared admin row (or it's 'none'): during the testing phase, fall back

@@ -355,21 +355,27 @@ export function CoachView() {
     setAttach(url);
   };
 
-  // Thinking mode (coachThinking pref, default ON).
-  const coachThinking = store.vault?.prefs.coachThinking ?? true;
-  const toggleThinking = () => {
-    store.setPrefs({ coachThinking: !coachThinking });
-  };
+  // Thinking mode follows the PLATFORM AI Provider's thinking level (admin-set
+  // in Settings → AI Model Control). The old per-user Fast/Thinking toggle was
+  // removed so every AI surface aligns on one setting.
+  //   low → answer-first "fast" replies; medium/high → show reasoning.
+  const coachThinking = (store.llmConfig?.thinking ?? 'medium') !== 'low';
 
   const send = async (text: string, image?: string) => {
     const q = text.trim();
     const img = image ?? attach;
-    if ((!q && !img) || !ctx || pending || !activeCoachThread) return;
+    if ((!q && !img) || !ctx || pending) return;
+    // Lazy first-thread creation: a brand-new vault has no coach thread, so
+    // sending would otherwise silently no-op. Both updaters are functional
+    // (add → push), so the queued order guarantees the thread exists when the
+    // message lands.
+    let threadId = activeCoachThread;
+    if (!threadId) threadId = store.addCoachThread();
     setDraft('');
     setAttach(null);
     setPendingAction(null);
-    store.pushCoachMessageTo(activeCoachThread, { role: 'user', text: q, image: img ?? undefined, at: Date.now() });
-    store.markCoachPending(activeCoachThread);
+    store.pushCoachMessageTo(threadId, { role: 'user', text: q, image: img ?? undefined, at: Date.now() });
+    store.markCoachPending(threadId);
     try {
       const activeLlm = llmAllowed ? store.llmConfig : null;
       const ans = await coachAsk(
@@ -380,7 +386,7 @@ export function CoachView() {
         img ? [img] : [],
         coachThinking,
       );
-      store.pushCoachMessageTo(activeCoachThread, {
+      store.pushCoachMessageTo(threadId, {
         role: 'coach',
         text: ans.text,
         source: ans.source,
@@ -392,14 +398,14 @@ export function CoachView() {
         toast(`Advisor key call failed${why} — answered with the on-device rule engine. Fix it in Settings.`, 'err');
       }
     } catch (e) {
-      store.pushCoachMessageTo(activeCoachThread, {
+      store.pushCoachMessageTo(threadId, {
         role: 'coach',
         text: `I could not produce an answer just now (${e instanceof Error ? e.message : 'unknown error'}). Try again in a moment.`,
         source: 'system',
         at: Date.now(),
       });
     } finally {
-      store.clearCoachPending(activeCoachThread);
+      store.clearCoachPending(threadId);
     }
   };
 
@@ -724,19 +730,6 @@ export function CoachView() {
                     disabled={pending}
                   >
                     <IImage size={16} />
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`gem-tool-pill${coachThinking ? ' on' : ''}`}
-                    onClick={toggleThinking}
-                    aria-pressed={coachThinking}
-                    title={coachThinking
-                      ? 'Thinking mode ON — shows reasoning before answering'
-                      : 'Fast mode — concise, answer-first replies'}
-                  >
-                    <span>⚡</span>
-                    <span>{coachThinking ? 'Thinking' : 'Fast'}</span>
                   </button>
 
                 </div>

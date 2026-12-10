@@ -73,6 +73,8 @@ export function SettingsView() {
   const [defModel, setDefModel] = useState('');
   // 'openai-compat' only: the endpoint's base URL (e.g. https://openrouter.ai/api/v1).
   const [defBaseUrl, setDefBaseUrl] = useState('');
+  // Platform-level reasoning effort — the coach + all AI surfaces follow it.
+  const [defThinking, setDefThinking] = useState<'low' | 'medium' | 'high'>('medium');
   // A key already sits in the platform-default row; show it masked so the
   // admin does not re-type it and can read the active model.
   const [defKeyMasked, setDefKeyMasked] = useState(false);
@@ -96,6 +98,7 @@ export function SettingsView() {
     setDefProvider(def.provider);
     setDefModel(def.model ?? '');
     setDefBaseUrl(def.base_url ?? '');
+    setDefThinking(def.thinking === 'low' || def.thinking === 'high' ? def.thinking : 'medium');
     setDefKeyMasked(def.provider !== 'none' && !!def.api_key);
   }, [store.defaultLlm]);
 
@@ -115,6 +118,7 @@ export function SettingsView() {
       apiKey: keySource,
       model: defModel.trim() || undefined,
       baseUrl: defBaseUrl.trim() || (store.defaultLlm?.base_url || undefined),
+      thinking: defThinking,
     });
     setTestResult(result);
     setTesting(false);
@@ -163,7 +167,7 @@ export function SettingsView() {
       }
       // Re-save with the existing key unchanged (fingerprint it, keep it verbatim).
       const existingFinger = store.defaultLlm!.key_finger || (await fingerprintSecret(existing).catch(() => ''));
-      const okReuse = await store.adminSetLlmDefault(defProvider, existing, defModel.trim(), existingFinger, defBaseUrl.trim());
+      const okReuse = await store.adminSetLlmDefault(defProvider, existing, defModel.trim(), existingFinger, defBaseUrl.trim(), defThinking);
       setDefBusy(false);
       if (okReuse) {
         setAdminMsg(
@@ -177,7 +181,7 @@ export function SettingsView() {
       return;
     }
     const finger = await fingerprintSecret(k);
-    const ok = await store.adminSetLlmDefault(defProvider, k, defModel.trim(), finger, defBaseUrl.trim());
+    const ok = await store.adminSetLlmDefault(defProvider, k, defModel.trim(), finger, defBaseUrl.trim(), defThinking);
     setDefBusy(false);
     if (ok) {
       setAdminMsg(
@@ -615,6 +619,23 @@ export function SettingsView() {
                         {defKeyVisible ? 'Hide' : 'Show'}
                       </button>
                     </div>
+                  </label>
+
+                  <label className="field"><span>Thinking mode</span>
+                    <ThemedSelect
+                      value={defThinking}
+                      onChange={(v: string) => setDefThinking(v as 'low' | 'medium' | 'high')}
+                      options={[
+                        { value: 'low', label: 'Low — fast, concise, answer-first' },
+                        { value: 'medium', label: 'Medium — balanced reasoning (recommended)' },
+                        { value: 'high', label: 'High — deepest reasoning, slower' },
+                      ]}
+                      aria-label="Thinking mode"
+                    />
+                    <span className="muted small" style={{ marginTop: 4 }}>
+                      Applies to every AI surface — the coach, auto-categorizer, and
+                      screenshot sync — mapped to each provider's native thinking control.
+                    </span>
                   </label>
 
                   <label className="field"><span>Model</span>

@@ -621,7 +621,7 @@ const COACH_MAX_TOKENS = { thinking: 768, fast: 384 } as const;
  *  answers, and surface the degrade flag so the UI can note it. `images`
  *  carries the user's attached data-URLs (receipt, chart, screenshot); only
  *  the LLM tier consumes them — the rule tier is told it cannot read them.
- *  `thinking` (coachThinking pref) selects the answer style: ON asks the
+ *  `thinking` (from the platform AI Provider's thinking level) selects the answer style: ON asks the
  *  model to show its reasoning step-by-step before the answer (thorough,
  *  slower); OFF forces a fast, concise, answer-first reply. NOTE: this is a
  *  PROMPT-LEVEL switch — the adaCode gateway ignores OpenAI/Anthropic-style
