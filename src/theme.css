@@ -923,6 +923,42 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
 }
 .gem-copy-btn:hover { background: var(--bg-2); color: var(--text); border-color: var(--line); }
 
+/* Gemini-style collapsible "Show thinking" reasoning block */
+.gem-think-block {
+  margin: 0 0 10px;
+  border-left: 2px solid var(--line-2);
+  border-radius: 0 10px 10px 0;
+  background: var(--bg-2);
+  overflow: hidden;
+}
+.gem-think-block summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.gem-think-block summary::-webkit-details-marker { display: none; }
+.gem-think-block summary:hover { color: var(--text); }
+.gem-think-block[open] summary { border-bottom: 1px solid var(--line); width: 100%; }
+.gem-think-body {
+  padding: 8px 12px 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+  font-style: italic;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.gem-think-body .md * + * { margin-top: 4px; }
+
+
 /* Markdown inside Gemini editorial response */
 .gem-ai-prose .md * + * { margin-top: 8px; }
 .gem-ai-prose .md p { margin: 0; }

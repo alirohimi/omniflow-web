@@ -30,6 +30,18 @@ import Markdown from '../components/Markdown';
 import { useToast } from '../components/Toast';
 import { compressImageToDataUrl } from '../lib/image';
 
+/** Gemini-style reply split: when thinking mode is ON the model leads with a
+ *  "Thinking:" block of reasoning steps, then a blank line, then the answer.
+ *  Split them so the reasoning renders in a collapsible "Show thinking"
+ *  section (like Gemini) and the answer stays clean. */
+function splitThinking(text: string): { thinking: string | null; answer: string } {
+  const m = text.match(/^\s*thinking:?\s*\n([\s\S]*?)\n\n([\s\S]*)$/i);
+  if (m && m[1].trim() && m[2].trim()) {
+    return { thinking: m[1].trim(), answer: m[2].trim() };
+  }
+  return { thinking: null, answer: text };
+}
+
 const SUGGESTIONS: { title: string; prompt: string; tag: string }[] = [
   {
     title: 'Deploy new capital',
@@ -589,11 +601,29 @@ export function CoachView() {
                       </div>
                       <div className="gem-ai-body">
                         {m.image ? <img className="coach-msg-img" src={m.image} alt="Attached" /> : null}
-                        {m.text ? (
-                          <div className="gem-ai-prose">
-                            <Markdown text={m.text} className="md" />
-                          </div>
-                        ) : null}
+                        {(() => {
+                          const { thinking, answer } = splitThinking(m.text ?? '');
+                          return (
+                            <>
+                              {thinking && (
+                                <details className="gem-think-block">
+                                  <summary>
+                                    <ISparkle size={12} />
+                                    <span>Show thinking</span>
+                                  </summary>
+                                  <div className="gem-think-body">
+                                    <Markdown text={thinking} className="md" />
+                                  </div>
+                                </details>
+                              )}
+                              {answer && (
+                                <div className="gem-ai-prose">
+                                  <Markdown text={answer} className="md" />
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                         <div className="gem-ai-foot">
                           <span>{m.source ? (BADGE[m.source] ?? m.source) : 'AI Advisor'}</span>
                           <span>·</span>

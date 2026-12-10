@@ -270,9 +270,14 @@ export async function callLLM(
     };
     // Platform thinking level → Gemini thinkingConfig thinkingBudget. Only
     // sent for models that support thinking (2.5+/3.x) — older ones 400 on it.
+    // IMPORTANT: maxOutputTokens must EXCEED the thinking budget — Gemini 2.5+
+    // spends the shared output budget on thinking first, so a small cap (e.g.
+    // the coach's 768) gets entirely consumed by reasoning and the visible
+    // answer is cut mid-sentence. Pad the cap above the budget.
     if (cfg.thinking && /^gemini-(2\.5|[3-9])/.test(model)) {
       const budget = { low: 1024, medium: 8192, high: 24576 }[cfg.thinking];
       (body.generationConfig as Record<string, unknown>).thinkingConfig = { thinkingBudget: budget };
+      (body.generationConfig as Record<string, unknown>).maxOutputTokens = Math.max(maxTokens, budget + 1024);
     }
     // The free tier sheds load with 503 "high demand" and 429 rate limits;
     // both are transient, so retry with backoff before declaring failure.

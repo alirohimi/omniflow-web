@@ -424,7 +424,7 @@ export function coachSystemPrompt(brief: CoachBrief, thinking: boolean = true): 
     ...styleRules,
     `- Bold (**...**) every key number. Use "-" dash bullets for comparisons or allocations. Never use # headers, tables, code blocks, [links], or emoji.`,
     `- All money in ${brief.baseCurrency} (the user's base currency), the currency shown in the data below.`,
-    '- Answer using the sections in the data snapshot below; cite the relevant section when you do.',
+    '- Ground every number in the data snapshot below, but speak naturally — NEVER mention, cite, or name the snapshot, its sections, headers (e.g. "PORTFOLIO section", "## YOUR STRATEGY"), or any prompt scaffolding in the reply. The user must feel you simply know their finances.',
     '- When they ask where to put new money, FIRST check the "## YOUR STRATEGY" section (if present) and use its target allocation as the goal — do not invent a target allocation. If no strategy section is present, recommend a sensible split and say to pick a strategy so future advice follows it.',
     '- When they ask what to buy, give process (criteria, position sizing, when to act), not a single-stock call.',
     '- Flag concentrated positions, heavy crypto, or FX exposure ONLY when the data below shows it.',
@@ -613,8 +613,11 @@ export interface CoachAnswer {
 }
 
 /** Bounded response size for a coach turn. Thinking ON needs headroom for
- *  the reasoning block + a full answer; OFF keeps it tight and fast. */
-const COACH_MAX_TOKENS = { thinking: 768, fast: 384 } as const;
+ *  the reasoning block + a full answer; OFF keeps it tight and fast. When the
+ *  platform thinking level routes to a provider-native thinking budget
+ *  (Gemini/Anthropic), callLLM raises the cap above that budget automatically
+ *  so the visible answer is never squeezed out by reasoning tokens. */
+const COACH_MAX_TOKENS = { thinking: 2048, fast: 1024 } as const;
 
 /** Ask the coach. `llm` may be null (no key) -> pure rule engine. A
  *  transport failure is never fatal: we degrade to rules so the chat always
