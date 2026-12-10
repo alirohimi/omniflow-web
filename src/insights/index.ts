@@ -11,6 +11,7 @@ export * from './networth';
 export * from './forecast';
 export * from './recurring';
 export * from './autoinvest';
+export * from './autotrack';
 export * from './rebalance';
 export * from './dividends';
 export * from './pnl';

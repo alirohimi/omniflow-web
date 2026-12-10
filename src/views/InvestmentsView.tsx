@@ -18,6 +18,7 @@ import { AllocationPie, colorForClass, type PieSlice } from '../components/Alloc
 import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
 import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, effectiveBrokerValueBase, portfolioPnl } from '../insights';
+import { recordAutoTrackSample, calibrationSanity } from '../insights/autotrack';
 import { calibrateAccountNavFactor, calibrateRoboSleeves, planDepositHoldingSync, valueInBase } from '../ai/portfolio';
 import { parseBrokerScreenshot } from '../ai/brokerSync';
 import type { AccountLine } from '../ai/portfolio';
@@ -669,6 +670,19 @@ export function InvestmentsView() {
         holdingCurrency: base,
         sleeves,
       });
+      if (depositOk && curStartOk) {
+        // Seed the auto-track memory so the NEXT synced StashAway value can
+        // start measuring (and correcting) tracker drift. predictedValueBase
+        // is 0 here — the model had no value before creation.
+        store.updateAccount(id, {
+          calibHistory: recordAutoTrackSample(undefined, {
+            at: Date.now(),
+            brokerValueBase: curStart,
+            predictedValueBase: 0,
+            depositBase: d,
+          }),
+        });
+      }
       setAccountId(id);
       setPlatform('');
       setDeposit('');
@@ -1086,6 +1100,19 @@ export function InvestmentsView() {
             if (a.navFactor != null) patch.navFactor = undefined;
             didCalibrate = true;
             calibrated++;
+            // Auto-track memory: remember what the broker shows vs. what the
+            // tracker predicted at this moment. Each extra sync sharpens the
+            // drift estimate; the FIRST sync alone still matches 1:1 exactly.
+            patch.calibHistory = recordAutoTrackSample(a.calibHistory, {
+              at: now,
+              brokerValueBase: brokerVal,
+              predictedValueBase: line?.valueBase ?? 0,
+              depositBase: depositForCalib,
+            });
+            const sanity = calibrationSanity(brokerVal, line?.valueBase ?? 0);
+            if (sanity.verdict === 'review') {
+              toast(`Heads-up: "${a.platformName}" value is ${sanity.deviationPct.toFixed(0)}% off the tracked value — double-check the amount.`, 'warn');
+            }
           }
         }
       }
@@ -1097,6 +1124,13 @@ export function InvestmentsView() {
           if (a.brokerValueBase != null) patch.brokerValueBase = undefined;
           didCalibrate = true;
           calibrated++;
+          // Same auto-track memory for unit-based (navFactor) robo accounts.
+          patch.calibHistory = recordAutoTrackSample(a.calibHistory, {
+            at: now,
+            brokerValueBase: brokerVal,
+            predictedValueBase: line.valueBase,
+            depositBase: depositValid ? totalInvested : (a.initialDepositBase ?? 0),
+          });
         }
       }
 

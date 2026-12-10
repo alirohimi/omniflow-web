@@ -57,6 +57,22 @@ export interface Category {
   icon: string; // emoji or short label
 }
 
+/** One auto-track calibration data point. Recorded every time the user syncs
+ *  a StashAway value: `brokerValueBase` is what the broker shows, and
+ *  `predictedValueBase` is what OmniFlow's live-ticker tracker predicted at
+ *  that same moment (0 when recorded at account creation, before any model
+ *  value existed). Consecutive pairs measure how far the tracker drifts from
+ *  the broker between syncs; the median per-day drift becomes a forward
+ *  correction — so auto-tracking gets more accurate the more values the user
+ *  feeds in. A single sample means exact 1:1 matching with no correction,
+ *  exactly like the original one-shot calibration. */
+export interface AutoTrackSample {
+  at: number;                    // epoch ms of the sync
+  brokerValueBase: number;       // broker-displayed value (base currency)
+  predictedValueBase: number;    // model's tracked value at the same moment (0 = unknown)
+  depositBase: number;           // account net deposit at that moment (deposit changes void drift intervals)
+}
+
 /** A platform-agnostic investment account / "wrapper". */
 export interface InvestmentAccount {
   id: string;
@@ -90,6 +106,11 @@ export interface InvestmentAccount {
   /** Base-per-brokerCurrency FX rate captured at `brokerValueAt` so daily FX moves
    *  automatically update the base-currency balance. */
   brokerRefFxRate?: number;
+  /** Auto-track calibration memory (see AutoTrackSample). Grows each time the
+   *  user syncs a StashAway value; feeds autoTrackDrift() so the live tracker
+   *  corrects its own systematic drift vs. the broker. Optional so old
+   *  encrypted blobs heal cleanly. */
+  calibHistory?: AutoTrackSample[];
   /** Optional: this account is a SUB-VIEW / slice of another account that
    *  already includes it (e.g. StashAway "Monthly Portofolio" is a sleeve
    *  inside "Simple"). Set to true so the hero total + per-account P&L sum
@@ -127,8 +148,10 @@ export interface InvestmentHolding {
 }
 
 /** BYOK LLM providers. 'none' = free on-device rule engine only.
- *  Gemini is the free-tier-friendly option (AI Studio keys, $0 quota). */
-export type LLMProvider = 'none' | 'openai' | 'anthropic' | 'gemini' | 'adacode';
+ *  Gemini is the free-tier-friendly option (AI Studio keys, $0 quota).
+ *  'openai-compat' = any OpenAI-compatible endpoint (OpenRouter, Groq,
+ *  DeepSeek, LM Studio, Ollama, vLLM, …) configured with a custom base URL. */
+export type LLMProvider = 'none' | 'openai' | 'anthropic' | 'gemini' | 'adacode' | 'openai-compat';
 
 /** Periodic cadence for budgets, recurring charges, and liability payments. */
 export type BudgetPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly';

@@ -14,6 +14,7 @@ import type {
   AssetClass,
 } from '../domain/types';
 import { currencyInfo } from '../domain/enums';
+import { autoTrackDrift } from '../insights/autotrack';
 
 export interface HoldingLine {
   holding: InvestmentHolding;
@@ -100,10 +101,15 @@ export function buildPortfolio(
   quotes: Record<string, QuoteSnapshot>,
   base: string,
   rates: (code: string) => number,
+  nowMs: number = Date.now(),
 ): PortfolioSummary {
   // Index accounts by id so allocation lines can reach their net deposit & NAV factor.
   const depositById = new Map<string, number>();
   const navFactorById = new Map<string, number>();
+  // Auto-track drift correction: with 2+ calibration samples on file, the
+  // tracker's systematic drift vs. the broker is corrected forward (see
+  // insights/autotrack.ts). One sample / none → factor 1 (no correction).
+  const driftById = new Map<string, number>();
   for (const a of accounts) {
     const d = typeof a.initialDepositBase === 'number' && Number.isFinite(a.initialDepositBase) && a.initialDepositBase > 0
       ? a.initialDepositBase : 0;
@@ -111,6 +117,8 @@ export function buildPortfolio(
     if (typeof a.navFactor === 'number' && Number.isFinite(a.navFactor) && a.navFactor > 0) {
       navFactorById.set(a.id, a.navFactor);
     }
+    const drift = autoTrackDrift(a.calibHistory, nowMs);
+    if (drift.factor !== 1) driftById.set(a.id, drift.factor);
   }
   const lines: HoldingLine[] = holdings.map((h) => {
     const q = quotes[h.symbol];
@@ -132,7 +140,8 @@ export function buildPortfolio(
       const curFxRaw = quoteCur === base ? 1 : rates(quoteCur);
       const curFx = Number.isFinite(curFxRaw) && curFxRaw > 0 ? curFxRaw : 0;
       const fxScale = (h.refFxRate && h.refFxRate > 0 && curFx > 0) ? (curFx / h.refFxRate) : 1;
-      const valueBase = ((h.allocationPct ?? 0) / 100) * deposit * scale * fxScale;
+      const drift = driftById.get(h.accountId) ?? 1;
+      const valueBase = ((h.allocationPct ?? 0) / 100) * deposit * scale * fxScale * drift;
       // valueBase is authoritative (totals + P&L are base-currency). Local is
       // only a display hint for these sleeves — mirror valueBase when the
       // holding currency IS the base, else it's shown "—" by the UI anyway.
