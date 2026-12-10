@@ -285,14 +285,15 @@ describe('coachSystemPrompt (cheap-model ready)', () => {
       expect(p).toContain(s);
   });
 
-  it('thinking ON shows the reasoning style', () => {
+  it('thinking ON shows the reasoning style + natural prose answer', () => {
     const p = coachSystemPrompt(sampleBrief(), true);
     expect(p).toContain('THINKING ON');
     expect(p).toContain('Thinking:');
     expect(p).toContain('Example 1');
     expect(p).toContain('Example 2');
     expect(p).toContain('Example 3');
-    expect(p).toContain('dash bullets');
+    expect(p).toContain('natural conversational prose');
+    expect(p).toContain('Do NOT answer in bullet lists by default');
     expect(p).toContain('[ACTION:');
   });
 
@@ -300,8 +301,8 @@ describe('coachSystemPrompt (cheap-model ready)', () => {
     const p = coachSystemPrompt(sampleBrief(), false);
     expect(p).toContain('THINKING OFF');
     expect(p).toContain('fast mode');
-    expect(p).toContain('max ~50 words');
-    expect(p).toContain('directly in 1-3 dash bullets');
+    expect(p).toContain('max ~80 words');
+    expect(p).toContain('natural conversational prose');
   });
 
   it('no longer sends the raw JSON brief blob to the model', () => {
