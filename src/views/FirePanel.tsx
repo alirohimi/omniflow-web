@@ -31,11 +31,11 @@ import {
   fireScenarios,
   fireNumber,
   yearsToFire,
-  clampNum,
   type AllocationWeight,
   type FireScenarios,
 } from '../insights/fire';
 import { AreaChart } from '../components/AreaChart';
+import { NumField } from '../components/NumField';
 import { coachAsk, type CoachContext } from '../ai/coach';
 import Markdown from '../components/Markdown';
 import { useToast } from '../components/Toast';
@@ -308,28 +308,20 @@ function SimulatorCard({
 
         <div className="fire-slider-row">
           <span className="muted small" style={{ minWidth: 110 }}>Horizon</span>
-          <input type="number" inputMode="numeric" min={1} max={50} placeholder="15" value={years || ''}
-            onChange={(e) => setYears(clampNum(e.target.value, 15, 1, 50))} aria-label="Years" className="fire-num-input" />
+          <NumField value={years} onCommit={setYears} fallback={15} min={1} max={50}
+            placeholder="15" label="Years" inputMode="numeric" className="fire-num-input" />
           <span className="muted small">years</span>
         </div>
         <div className="fire-slider-row">
           <span className="muted small" style={{ minWidth: 110 }}>Expected return</span>
-          <input type="number" inputMode="decimal" min={0.5} max={30} step={0.5} placeholder="e.g. 7" value={expectedReturn || ''}
-            onChange={(e) => setExpectedReturn(clampNum(e.target.value, 6, 0.5, 30))} aria-label="Expected annual return" className="fire-num-input" />
+          <NumField value={expectedReturn} onCommit={setExpectedReturn} fallback={6} min={0.5} max={30} step={0.5}
+            placeholder="e.g. 7" label="Expected annual return" className="fire-num-input" />
           <span className="muted small">% / yr</span>
         </div>
         <div className="fire-slider-row">
           <span className="muted small" style={{ minWidth: 110 }}>Invest / month</span>
-          <input
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step={50}
-            value={contribution}
-            onChange={(e) => setContribution(Math.max(0, Number(e.target.value) || 0))}
-            aria-label="Monthly contribution"
-            className="fire-num-input"
-          />
+          <NumField value={contribution} onCommit={setContribution} fallback={0} min={0}
+            step={50} label="Monthly contribution" className="fire-num-input" />
         </div>
 
         <ScenarioFan scenarios={scenarios} base={base} years={years} />
@@ -520,14 +512,14 @@ function FireCardBlock({
 
       <div className="fire-slider-row">
         <span className="muted small" style={{ minWidth: 110 }}>Annual spending</span>
-        <input type="number" inputMode="decimal" min={0} step={500} placeholder="e.g. 48,000" value={annualSpend || ''}
-          onChange={(e) => setAnnualSpend(clampNum(e.target.value, annualSpendFallback, 0, 5_000_000))} aria-label="Annual spending" className="fire-num-input" />
+        <NumField value={annualSpend} onCommit={setAnnualSpend} fallback={annualSpendFallback} min={0} max={5_000_000} step={500}
+          placeholder="e.g. 48,000" label="Annual spending" className="fire-num-input" />
         <span className="muted small">/ yr</span>
       </div>
       <div className="fire-slider-row">
         <span className="muted small" style={{ minWidth: 110 }}>Withdrawal rate</span>
-        <input type="number" inputMode="decimal" min={1} max={10} step={0.5} placeholder="4" value={withdrawalRate || ''}
-          onChange={(e) => setWithdrawalRate(clampNum(e.target.value, 4, 1, 10))} aria-label="Withdrawal rate" className="fire-num-input" />
+        <NumField value={withdrawalRate} onCommit={setWithdrawalRate} fallback={4} min={1} max={10} step={0.5}
+          placeholder="4" label="Withdrawal rate" className="fire-num-input" />
         <span className="muted small">%</span>
       </div>
 
