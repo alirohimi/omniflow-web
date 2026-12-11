@@ -25,6 +25,9 @@ import { forecastCashFlow } from '../insights/forecast';
 import {
   blendedReturn,
   buildFirePlanQuestion,
+  capsuleSegments,
+  fanPath,
+  fanArea,
   fireScenarios,
   fireNumber,
   yearsToFire,
@@ -108,6 +111,7 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
     <div className="fire-panel">
       <AllocationCard
         byAssetClass={portfolio.byAssetClass}
+        holdings={vault.holdings}
         totalValue={totalValue}
         totalInvested={totalInvested}
         pnl={pnl}
@@ -129,6 +133,7 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
         yConservative={yConservative}
         yExpected={yExpected}
         yOptimistic={yOptimistic}
+        contribution={contribution}
       />
       <AiAdvisorCard
         vault={vault}
@@ -311,12 +316,7 @@ function SimulatorCard({
           <span className="fire-slider-val">{fmt(contribution)}</span>
         </div>
 
-        <AreaChart
-          points={scenarios.expected.points}
-          fmt={fmt}
-          fmtDate={(at) => String(new Date(at).getFullYear())}
-          height={180}
-        />
+        <ScenarioFan scenarios={scenarios} base={base} years={years} />
 
         <div className="fire-cards">
           <div className="fire-card">
@@ -343,21 +343,30 @@ function SimulatorCard({
 
 function AllocationCard({
   byAssetClass,
+  holdings,
   totalValue,
   totalInvested,
   pnl,
   base,
 }: {
   byAssetClass: { assetClass: string; valueBase: number; pct: number }[];
+  holdings: { assetClass: string; symbol: string; valueBase?: number }[];
   totalValue: number;
   totalInvested: number;
   pnl: number | null;
   base: string;
 }) {
+  const segments = capsuleSegments(byAssetClass.map((row) => ({ assetClass: row.assetClass, weightPct: row.pct })));
+  const symbolsFor = (assetClass: string): string => {
+    const inClass = holdings.filter((h) => h.assetClass === assetClass);
+    const uniq = [...new Set(inClass.map((h) => h.symbol))].slice(0, 3);
+    return uniq.join(', ');
+  };
+
   return (
     <div className="card" style={{ marginBottom: 16 }}>
       <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Current allocation</h2>
-      <div className="row" style={{ gap: 14, flexWrap: 'wrap', marginBottom: 10 }}>
+      <div className="row" style={{ gap: 14, flexWrap: 'wrap', marginBottom: 12 }}>
         <div>
           <div className="muted small">Portfolio value</div>
           <div style={{ fontWeight: 700, fontSize: 18 }}>{formatMoney(totalValue, base)}</div>
@@ -375,18 +384,74 @@ function AllocationCard({
           </div>
         )}
       </div>
-      <div className="fire-alloc-rows">
-        {byAssetClass.map((row) => (
-          <div key={row.assetClass} className="fire-alloc-row">
-            <div className="fire-alloc-head">
-              <span style={{ fontWeight: 600 }}>{row.assetClass}</span>
-              <span className="muted small">{row.pct.toFixed(1)}% · {formatMoney(row.valueBase, base)}</span>
-            </div>
-            <div className="fire-alloc-bar">
-              <div className="fire-alloc-fill" style={{ width: `${Math.min(100, row.pct)}%` }} />
-            </div>
+      <div className="fire-capsule">
+        {segments.map((seg) => (
+          <div key={seg.assetClass} className="fire-capsule-seg" style={{ width: `${seg.pct}%`, background: `linear-gradient(90deg, ${seg.color}, ${seg.color}cc)` }}>
+            {seg.pct >= 12 && <span>{Math.round(seg.pct)}%</span>}
           </div>
         ))}
+      </div>
+      <div className="fire-alloc-rows">
+        {byAssetClass.map((row) => {
+          const seg = segments.find((s) => s.assetClass === row.assetClass);
+          const symbols = symbolsFor(row.assetClass);
+          return (
+            <div key={row.assetClass} className="fire-alloc-row">
+              <div className="fire-alloc-head">
+                <span style={{ fontWeight: 600 }}>
+                  {seg && <span style={{ color: seg.color, marginRight: 6 }}>●</span>}
+                  {row.assetClass}{symbols ? <span className="muted small"> · {symbols}</span> : null}
+                </span>
+                <span className="muted small">{row.pct.toFixed(1)}% · {formatMoney(row.valueBase, base)}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Scenario Fan — three labeled curves over a soft gradient (approved design)
+// ---------------------------------------------------------------------------
+
+function ScenarioFan({
+  scenarios,
+  base,
+  years,
+}: {
+  scenarios: FireScenarios;
+  base: string;
+  years: number;
+}) {
+  const fmt = (v: number) => formatMoney(v, base);
+  const W = 280;
+  const H = 120;
+  if (scenarios.expected.points.length < 2) {
+    return <div className="placeholder" style={{ marginTop: 10 }}>Not enough data to draw a projection.</div>;
+  }
+  return (
+    <div style={{ marginTop: 10 }}>
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto' }} aria-label="Growth projection fan">
+        <defs>
+          <linearGradient id="fire-fan-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#6366f1" stopOpacity=".38" />
+            <stop offset="1" stopColor="#6366f1" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path d={fanArea(scenarios.expected.points, W, H)} fill="url(#fire-fan-fill)" />
+        <path d={fanPath(scenarios.conservative.points, W, H)} fill="none" stroke="#475569" strokeWidth="1.6" strokeDasharray="4 3" />
+        <path d={fanPath(scenarios.expected.points, W, H)} fill="none" stroke="#818cf8" strokeWidth="2.5" />
+        <path d={fanPath(scenarios.optimistic.points, W, H)} fill="none" stroke="#4ade80" strokeWidth="1.6" strokeDasharray="4 3" />
+      </svg>
+      <div className="fire-fan-legend">
+        <span><i style={{ background: '#475569' }} /> Conservative · {fmt(scenarios.conservative.endValue)}</span>
+        <span><i style={{ background: '#818cf8' }} /> Expected · {fmt(scenarios.expected.endValue)}</span>
+        <span><i style={{ background: '#4ade80' }} /> Optimistic · {fmt(scenarios.optimistic.endValue)}</span>
+      </div>
+      <div className="muted small" style={{ marginTop: 4, paddingLeft: 2 }}>
+        {years}-year horizon · monthly compounding
       </div>
     </div>
   );
@@ -408,6 +473,7 @@ function FireCardBlock({
   yConservative,
   yExpected,
   yOptimistic,
+  contribution,
 }: {
   base: string;
   annualSpend: number;
@@ -419,6 +485,7 @@ function FireCardBlock({
   yConservative: number | null;
   yExpected: number | null;
   yOptimistic: number | null;
+  contribution: number;
 }) {
   const fmt = (v: number) => formatMoney(v, base);
   return (
@@ -441,13 +508,14 @@ function FireCardBlock({
       {target > 0 ? (
         <>
           <div className="fire-hero">
-            <div className="muted small">FIRE number ({withdrawalRate.toFixed(1)}% rule)</div>
-            <strong>{fmt(target)}</strong>
+            <div className="fire-hero-label">FIRE NUMBER · {withdrawalRate.toFixed(1)}% RULE</div>
+            <div className="fire-hero-number">{fmt(target)}</div>
             <div className="fire-progress-track" aria-hidden="true">
               <div className="fire-progress-fill" style={{ width: `${progressPct}%` }} />
             </div>
-            <div className="muted small" style={{ marginTop: 4 }}>
+            <div className="fire-hero-sub">
               {progressPct.toFixed(1)}% funded
+              {yExpected != null && <> · <b>~{yExpected.toFixed(1)} yrs</b> at {fmt(contribution)}/mo</>}
             </div>
           </div>
           <div className="fire-cards">
