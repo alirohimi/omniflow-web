@@ -31,6 +31,9 @@ import {
   type GrowthPoint,
 } from '../insights/fire';
 import { AreaChart } from '../components/AreaChart';
+import { coachAsk, type CoachContext } from '../ai/coach';
+import Markdown from '../components/Markdown';
+import { useToast } from '../components/Toast';
 
 export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData }) {
   const store = useVaultStore();
@@ -65,6 +68,120 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
         base={base}
       />
       <SimulatorCard vault={vault} totalValue={totalValue} base={base} weights={portfolio!.byAssetClass} />
+      <AiAdvisorCard vault={vault} live={live} base={base} totalValue={totalValue} weights={portfolio!.byAssetClass} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 4. AI advisor card — one-tap narration of the plan (Pro via llm-coach)
+// ---------------------------------------------------------------------------
+
+function AiAdvisorCard({
+  vault,
+  live,
+  base,
+  totalValue,
+  weights,
+}: {
+  vault: VaultBlob;
+  live: LiveData;
+  base: string;
+  totalValue: number;
+  weights: { assetClass: string; pct: number }[];
+}) {
+  const store = useVaultStore();
+  const { toast } = useToast();
+  const llmAllowed = store.entitlements.has('llm-coach');
+  const [pending, setPending] = useState(false);
+  const [answer, setAnswer] = useState<string | null>(null);
+
+  // Same grounded context the coach uses (not the raw ledger).
+  const ctx: CoachContext = useMemo(
+    () => ({
+      expenses: vault.expenses,
+      accounts: vault.accounts,
+      holdings: vault.holdings,
+      quotes: live.quotes,
+      prefs: vault.prefs,
+      portfolio: live.portfolio,
+      categories: store.categories,
+      emergency: vault.emergency,
+      fx: live.fx,
+    }),
+    [vault, live.quotes, live.portfolio, live.fx, store.categories],
+  );
+
+  const analyze = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      const cash = forecastCashFlow(0, 1, vault.expenses, vault.recurring ?? undefined, base, Date.now(), vault.salary ?? null);
+      const contribution = Math.max(0, Math.round(cash.monthlyIncome - cash.monthlyExpenses));
+      const annualSpend = Math.round(cash.monthlyExpenses * 12);
+      const rate = weights.length > 0
+        ? blendedReturn(weights.map((w) => ({ assetClass: w.assetClass, weightPct: w.pct })))
+        : 6;
+      const s = fireScenarios(totalValue, contribution, rate, 15, Date.now());
+      const target = fireNumber(annualSpend, 4);
+      const yE = yearsToFire(s.expected.points, target);
+      const yC = yearsToFire(s.conservative.points, target);
+      const top = [...weights].sort((a, b) => b.pct - a.pct).slice(0, 4)
+        .map((w) => `${w.assetClass} ${w.pct.toFixed(0)}%`).join(', ');
+      const question =
+        `Analyze my FIRE plan: portfolio ${formatMoney(totalValue, base)} (${top}); ` +
+        `investing ${formatMoney(contribution, base)}/mo at ${rate.toFixed(1)}%/yr for 15 years → ` +
+        `conservative ${formatMoney(s.conservative.endValue, base)}, expected ${formatMoney(s.expected.endValue, base)}, ` +
+        `optimistic ${formatMoney(s.optimistic.endValue, base)}. ` +
+        (target > 0
+          ? `FIRE target ${formatMoney(target, base)} (4% rule on ${formatMoney(annualSpend, base)}/yr spend): ` +
+            (yE != null ? `reached in ${yE.toFixed(1)} yrs expected` : 'not reached within 15 yrs expected') +
+            ` / ${yC != null ? `${yC.toFixed(1)} yrs best case` : 'not reached worst case'}. `
+          : 'No spending data yet, so no FIRE number. ') +
+        'What are the biggest risks and the single highest-leverage change? Answer in flowing prose.';
+      const thinking = (store.llmConfig?.thinking ?? 'medium') !== 'low';
+      const ans = await coachAsk(question, ctx, store.llmConfig, [], [], thinking);
+      setAnswer(ans.text);
+      if (ans.degraded) {
+        toast('Advisor key call failed — answered with the on-device rule engine.', 'err');
+      }
+    } catch (e) {
+      setAnswer(`I could not produce an answer just now (${e instanceof Error ? e.message : 'unknown error'}). Try again in a moment.`);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <div className="card" style={{ marginBottom: 0 }}>
+      <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>AI advisor</h2>
+      {llmAllowed ? (
+        <>
+          <button type="button" className="btn sm" disabled={pending} onClick={() => void analyze()}>
+            {pending ? 'Analyzing…' : 'Analyze my plan'}
+          </button>
+          {pending && (
+            <div className="gem-thinking" style={{ marginTop: 8 }}>
+              <span className="gem-dots" aria-hidden="true"><i /><i /><i /></span>
+              <span>Reading your plan…</span>
+            </div>
+          )}
+          {answer && (
+            <div className="gem-ai-prose" style={{ marginTop: 10 }}>
+              <Markdown text={answer} className="md" />
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="muted small" style={{ margin: '0 0 8px' }}>
+            🔒 One-tap AI analysis of your allocation, projection and FIRE timeline.
+          </p>
+          <p className="muted small" style={{ margin: 0 }}>
+            Upgrade to Pro in Settings to unlock the AI advisor.
+          </p>
+        </>
+      )}
     </div>
   );
 }
