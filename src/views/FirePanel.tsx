@@ -112,6 +112,12 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
       <AllocationCard
         byAssetClass={portfolio.byAssetClass}
         holdings={vault.holdings}
+        symbolValue={live.portfolio?.byAccount
+          ?.flatMap((acc) => acc.lines.map((l) => ({ symbol: l.holding.symbol, value: l.valueBase })))
+          .reduce<Record<string, number>>((map, { symbol, value }) => {
+            map[symbol] = (map[symbol] ?? 0) + value;
+            return map;
+          }, {}) ?? {}}
         totalValue={totalValue}
         totalInvested={totalInvested}
         pnl={pnl}
@@ -351,6 +357,7 @@ function SimulatorCard({
 function AllocationCard({
   byAssetClass,
   holdings,
+  symbolValue,
   totalValue,
   totalInvested,
   pnl,
@@ -358,6 +365,9 @@ function AllocationCard({
 }: {
   byAssetClass: { assetClass: string; valueBase: number; pct: number }[];
   holdings: { assetClass: string; symbol: string; valueBase?: number }[];
+  /** holding symbol → base-currency value (from the live portfolio lines) —
+   *  used to rank which symbols get shown when a class holds many. */
+  symbolValue: Record<string, number>;
   totalValue: number;
   totalInvested: number;
   pnl: number | null;
@@ -365,9 +375,13 @@ function AllocationCard({
 }) {
   const segments = capsuleSegments(byAssetClass.map((row) => ({ assetClass: row.assetClass, weightPct: row.pct })));
   const symbolsFor = (assetClass: string): string => {
-    const inClass = holdings.filter((h) => h.assetClass === assetClass);
-    const uniq = [...new Set(inClass.map((h) => h.symbol))].slice(0, 3);
-    return uniq.join(', ');
+    // Rank by VALUE (not insertion order) so the biggest holdings are always
+    // visible; truncate at 3 with a "+N" marker (CSPX-cut-off bug).
+    const inClass = [...new Set(holdings.filter((h) => h.assetClass === assetClass).map((h) => h.symbol))];
+    inClass.sort((a, b) => (symbolValue[b] ?? 0) - (symbolValue[a] ?? 0));
+    if (inClass.length === 0) return '';
+    const top = inClass.slice(0, 3).join(', ');
+    return inClass.length > 3 ? `${top} +${inClass.length - 3}` : top;
   };
 
   return (
