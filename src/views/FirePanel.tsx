@@ -227,7 +227,7 @@ function AiAdvisorCard({
         optimistic: scenarios.optimistic,
       });
       const thinking = (store.llmConfig?.thinking ?? 'medium') !== 'low';
-      const ans = await coachAsk(question, ctx, store.llmConfig, [], [], thinking);
+      const ans = await coachAsk(question, ctx, store.llmConfig, [], [], thinking, undefined, { skipActionValidation: true });
       setAnswer(ans.text);
       if (ans.degraded) {
         toast('Advisor key call failed — answered with the on-device rule engine.', 'err');

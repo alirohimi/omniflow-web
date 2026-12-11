@@ -333,3 +333,22 @@ describe('coachAsk history window', () => {
     expect(captured).toContain('Context so far:');
   });
 });
+
+describe('coachAsk skipActionValidation (FIRE advisor)', () => {
+  const llm: LLMConfig = { provider: 'openai', apiKey: 'sk-test' };
+
+  it('falls back to the rule engine when the model replies with ONLY an invalid action marker', async () => {
+    const fake = async () => '[ACTION: create_portfolio {"name":"X"}]';
+    const a = await coachAsk('analyze my plan', ctx(), llm, [], [], true, fake, { skipActionValidation: true });
+    expect(a.text).not.toContain('I could not apply that');
+    expect(a.degraded).toBe(true); // LLM output unusable → on-device rules took over
+  });
+
+  it('strips the marker from prose replies too', async () => {
+    const fake = async () => 'Your allocation is fine. [ACTION: create_portfolio {"name":"X"}]';
+    const a = await coachAsk('analyze my plan', ctx(), llm, [], [], true, fake, { skipActionValidation: true });
+    expect(a.text).toContain('Your allocation is fine.');
+    expect(a.text).not.toContain('[ACTION:');
+    expect(a.proposedAction).toBeUndefined();
+  });
+});

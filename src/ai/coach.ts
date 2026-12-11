@@ -636,6 +636,7 @@ export async function coachAsk(
   images: string[] = [],
   thinking: boolean = true,
   transport: (cfg: LLMConfig, sys: string, user: string, images?: string[]) => Promise<string> = callLLMDefault,
+  opts?: { skipActionValidation?: boolean },
 ): Promise<CoachAnswer & { degraded: boolean; llmError?: string }> {
   const brief = buildBrief(ctx);
   let llmError: string | undefined;
@@ -661,6 +662,19 @@ export async function coachAsk(
         ? await callLLM(llm, sys, user, images, false, COACH_MAX_TOKENS[thinking ? 'thinking' : 'fast'])
         : await transport(llm, sys, user, images);
       const clean = stripActionMarker(raw.trim());
+      // FIRE-advisor mode (opts.skipActionValidation): the analysis card is
+      // prose-only — it must NEVER surface the action contract. Strip ANY
+      // [ACTION: …] block (lenient — the strict MARKER_RE may not match a
+      // malformed marker) and if nothing usable remains, fall through to the
+      // on-device rules instead of the "I could not apply that" error text.
+      if (opts?.skipActionValidation) {
+        const prose = raw.replace(/\[ACTION:[\s\S]*?\]/g, '').trim();
+        if (prose.length > 0) {
+          return { text: prose, source: 'llm', degraded: false };
+        }
+        llmError = 'model replied with an unusable action marker';
+        // fall through to the rule-engine fallback below
+      } else {
       // Validate against the user's REAL category list (ctx.categories).
       // Threading it here — not defaulting to [] — is what lets
       // add_expense / edit_expense proposals pass category validation;
@@ -690,6 +704,7 @@ export async function coachAsk(
         ? ` The change I proposed was not accepted (${parsed.reason}).`
         : '';
       return { text: clean + why, source: 'llm', degraded: false };
+      }
     } catch (e) {
       // Fall through to rules — a failed BYOK call must not kill the chat —
       // but keep the provider's reason so the UI can explain the fallback.
