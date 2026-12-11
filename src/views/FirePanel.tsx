@@ -311,9 +311,16 @@ function SimulatorCard({
         </div>
         <div className="fire-slider-row">
           <span className="muted small" style={{ minWidth: 110 }}>Invest / month</span>
-          <input type="range" min={0} max={Math.max(5000, contribution * 3)} step={50} value={contribution}
-            onChange={(e) => setContribution(Number(e.target.value))} aria-label="Monthly contribution" />
-          <span className="fire-slider-val">{fmt(contribution)}</span>
+          <input
+            type="number"
+            inputMode="decimal"
+            min={0}
+            step={50}
+            value={contribution}
+            onChange={(e) => setContribution(Math.max(0, Number(e.target.value) || 0))}
+            aria-label="Monthly contribution"
+            className="fire-num-input"
+          />
         </div>
 
         <ScenarioFan scenarios={scenarios} base={base} years={years} />
