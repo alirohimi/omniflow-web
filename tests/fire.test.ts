@@ -15,6 +15,7 @@ import {
   fireNumber,
   yearsToFire,
   fireScenarios,
+  buildFirePlanQuestion,
   FIRE_RETURN_DEFAULTS,
 } from '../src/insights/fire';
 
@@ -126,5 +127,44 @@ describe('fireScenarios', () => {
     const s = fireScenarios(100_000, 1_000, 1, 10, NOW);
     // 0.5% annual over 10y strictly grows past the pure contributions line
     expect(s.conservative.endValue).toBeGreaterThan(100_000);
+  });
+});
+
+describe('buildFirePlanQuestion', () => {
+  const base = {
+    fmt: (v: number) => `RM${v.toLocaleString()}`,
+    totalValue: 153_500,
+    weightsText: 'equity-us 60%, gold 20%, cash 18%',
+    contribution: 777,
+    expectedReturnPct: 6.8,
+    years: 30,
+    annualSpend: 38_400,
+    withdrawalRatePct: 3,
+    conservative: projectGrowth(153_500, 777, 4.8, 30, NOW),
+    expected: projectGrowth(153_500, 777, 6.8, 30, NOW),
+    optimistic: projectGrowth(153_500, 777, 8.8, 30, NOW),
+  };
+
+  it('uses the USER-S CONFIGURED years/contribution/rate — not hardcoded 15y/4%', () => {
+    const q = buildFirePlanQuestion(base);
+    expect(q).toContain('30 years');
+    expect(q).toContain('RM777');
+    expect(q).toContain('6.8%');
+    expect(q).toContain('3% rule');
+  });
+
+  it('labels optimistic as best case and conservative as worst case (not swapped)', () => {
+    const q = buildFirePlanQuestion(base);
+    const best = base.fmt(base.optimistic.endValue);
+    expect(q).toContain(`optimistic ${best}`);
+    const yO = yearsToFire(base.optimistic.points, fireNumber(base.annualSpend, base.withdrawalRatePct));
+    expect(q).toContain(`best case ${yO?.toFixed(1)} yrs`);
+    expect(q).toContain('worst case');
+    expect(q.indexOf('best case')).toBeLessThan(q.indexOf('worst case'));
+  });
+
+  it('no-spend variant asks for data instead of a fake FIRE number', () => {
+    const q = buildFirePlanQuestion({ ...base, annualSpend: 0 });
+    expect(q).toContain('No spending data yet');
   });
 });

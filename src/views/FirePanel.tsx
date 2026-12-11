@@ -24,11 +24,12 @@ import { formatMoney } from '../domain/enums';
 import { forecastCashFlow } from '../insights/forecast';
 import {
   blendedReturn,
+  buildFirePlanQuestion,
   fireScenarios,
   fireNumber,
   yearsToFire,
   type AllocationWeight,
-  type GrowthPoint,
+  type FireScenarios,
 } from '../insights/fire';
 import { AreaChart } from '../components/AreaChart';
 import { coachAsk, type CoachContext } from '../ai/coach';
@@ -39,11 +40,57 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
   const store = useVaultStore();
   const base = vault.prefs.baseCurrency;
   const portfolio = live.portfolio;
+  const now = Date.now();
+
+  // Cash-flow inputs: salary-authoritative income and trailing spending —
+  // the same rates the Home forecast trusts (DashboardView pattern). Hooks
+  // run unconditionally (before the data guard) per the rules of hooks.
+  const cash = useMemo(
+    () =>
+      forecastCashFlow(
+        0,
+        1,
+        vault.expenses,
+        vault.recurring ?? undefined,
+        base,
+        now,
+        vault.salary ?? null,
+      ),
+    [vault.expenses, vault.recurring, base, vault.salary, now],
+  );
+
+  const weights: AllocationWeight[] = useMemo(
+    () => (portfolio?.byAssetClass ?? []).map((row) => ({ assetClass: row.assetClass, weightPct: row.pct })),
+    [portfolio],
+  );
+
+  // Simulator adjustables (component state only — no persistence). The
+  // expected return is seeded ONCE from the user's actual allocation blend.
+  const [years, setYears] = useState(15);
+  const [expectedReturn, setExpectedReturn] = useState(() =>
+    weights.length > 0 ? blendedReturn(weights) : 6,
+  );
+  const [contribution, setContribution] = useState(() =>
+    Math.max(0, Math.round(cash.monthlyIncome - cash.monthlyExpenses)),
+  );
+  const [annualSpend, setAnnualSpend] = useState(() => Math.round(cash.monthlyExpenses * 12));
+  const [withdrawalRate, setWithdrawalRate] = useState(4);
+
+  const totalValue = portfolio?.totalValueBase ?? 0;
+  const scenarios = useMemo(
+    () => fireScenarios(totalValue, contribution, expectedReturn, years, now),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [totalValue, contribution, expectedReturn, years],
+  );
+
+  const target = fireNumber(annualSpend, withdrawalRate);
+  const yExpected = yearsToFire(scenarios.expected.points, target, now);
+  const yConservative = yearsToFire(scenarios.conservative.points, target, now);
+  const yOptimistic = yearsToFire(scenarios.optimistic.points, target, now);
+  const progressPct = target > 0 ? Math.min(100, (totalValue / target) * 100) : 0;
 
   // Data guard: the planner needs holdings to mean anything.
-  const hasPortfolio = vault.accounts.length > 0 && portfolio != null && portfolio.totalValueBase > 0;
-
-  if (!hasPortfolio) {
+  if (vault.accounts.length === 0 || portfolio == null || portfolio.totalValueBase <= 0) {
     return (
       <div className="card" style={{ marginBottom: 0 }}>
         <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>FIRE &amp; Projection</h2>
@@ -54,21 +101,48 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
     );
   }
 
-  const totalValue = portfolio!.totalValueBase;
-  const totalInvested = portfolio!.totalCostBase;
-  const pnl = portfolio!.totalReturnPct;
+  const totalInvested = portfolio.totalCostBase;
+  const pnl = portfolio.totalReturnPct;
 
   return (
     <div className="fire-panel">
       <AllocationCard
-        byAssetClass={portfolio!.byAssetClass}
+        byAssetClass={portfolio.byAssetClass}
         totalValue={totalValue}
         totalInvested={totalInvested}
         pnl={pnl}
         base={base}
       />
-      <SimulatorCard vault={vault} totalValue={totalValue} base={base} weights={portfolio!.byAssetClass} />
-      <AiAdvisorCard vault={vault} live={live} base={base} totalValue={totalValue} weights={portfolio!.byAssetClass} />
+      <SimulatorCard
+        base={base}
+        years={years} setYears={setYears}
+        expectedReturn={expectedReturn} setExpectedReturn={setExpectedReturn}
+        contribution={contribution} setContribution={setContribution}
+        scenarios={scenarios}
+      />
+      <FireCardBlock
+        base={base}
+        annualSpend={annualSpend} setAnnualSpend={setAnnualSpend}
+        withdrawalRate={withdrawalRate} setWithdrawalRate={setWithdrawalRate}
+        target={target}
+        progressPct={progressPct}
+        yConservative={yConservative}
+        yExpected={yExpected}
+        yOptimistic={yOptimistic}
+      />
+      <AiAdvisorCard
+        vault={vault}
+        live={live}
+        base={base}
+        totalValue={totalValue}
+        weightsText={[...portfolio.byAssetClass]
+          .sort((a, b) => b.pct - a.pct)
+          .slice(0, 4)
+          .map((row) => `${row.assetClass} ${row.pct.toFixed(0)}%`)
+          .join(', ')}
+        plan={{ contribution, expectedReturnPct: expectedReturn, years, annualSpend, withdrawalRatePct: withdrawalRate }}
+        scenarios={scenarios}
+      />
     </div>
   );
 }
@@ -82,13 +156,23 @@ function AiAdvisorCard({
   live,
   base,
   totalValue,
-  weights,
+  weightsText,
+  plan,
+  scenarios,
 }: {
   vault: VaultBlob;
   live: LiveData;
   base: string;
   totalValue: number;
-  weights: { assetClass: string; pct: number }[];
+  weightsText: string;
+  plan: {
+    contribution: number;
+    expectedReturnPct: number;
+    years: number;
+    annualSpend: number;
+    withdrawalRatePct: number;
+  };
+  scenarios: FireScenarios;
 }) {
   const store = useVaultStore();
   const { toast } = useToast();
@@ -116,29 +200,21 @@ function AiAdvisorCard({
     if (pending) return;
     setPending(true);
     try {
-      const cash = forecastCashFlow(0, 1, vault.expenses, vault.recurring ?? undefined, base, Date.now(), vault.salary ?? null);
-      const contribution = Math.max(0, Math.round(cash.monthlyIncome - cash.monthlyExpenses));
-      const annualSpend = Math.round(cash.monthlyExpenses * 12);
-      const rate = weights.length > 0
-        ? blendedReturn(weights.map((w) => ({ assetClass: w.assetClass, weightPct: w.pct })))
-        : 6;
-      const s = fireScenarios(totalValue, contribution, rate, 15, Date.now());
-      const target = fireNumber(annualSpend, 4);
-      const yE = yearsToFire(s.expected.points, target);
-      const yC = yearsToFire(s.conservative.points, target);
-      const top = [...weights].sort((a, b) => b.pct - a.pct).slice(0, 4)
-        .map((w) => `${w.assetClass} ${w.pct.toFixed(0)}%`).join(', ');
-      const question =
-        `Analyze my FIRE plan: portfolio ${formatMoney(totalValue, base)} (${top}); ` +
-        `investing ${formatMoney(contribution, base)}/mo at ${rate.toFixed(1)}%/yr for 15 years → ` +
-        `conservative ${formatMoney(s.conservative.endValue, base)}, expected ${formatMoney(s.expected.endValue, base)}, ` +
-        `optimistic ${formatMoney(s.optimistic.endValue, base)}. ` +
-        (target > 0
-          ? `FIRE target ${formatMoney(target, base)} (4% rule on ${formatMoney(annualSpend, base)}/yr spend): ` +
-            (yE != null ? `reached in ${yE.toFixed(1)} yrs expected` : 'not reached within 15 yrs expected') +
-            ` / ${yC != null ? `${yC.toFixed(1)} yrs best case` : 'not reached worst case'}. `
-          : 'No spending data yet, so no FIRE number. ') +
-        'What are the biggest risks and the single highest-leverage change? Answer in flowing prose.';
+      // The question embeds the USER-S CONFIGURED sliders (years, contribution,
+      // spend, withdrawal rate) via the tested builder — never hardcoded values.
+      const question = buildFirePlanQuestion({
+        fmt: (v: number) => formatMoney(v, base),
+        totalValue,
+        weightsText,
+        contribution: plan.contribution,
+        expectedReturnPct: plan.expectedReturnPct,
+        years: plan.years,
+        annualSpend: plan.annualSpend,
+        withdrawalRatePct: plan.withdrawalRatePct,
+        conservative: scenarios.conservative,
+        expected: scenarios.expected,
+        optimistic: scenarios.optimistic,
+      });
       const thinking = (store.llmConfig?.thinking ?? 'medium') !== 'low';
       const ans = await coachAsk(question, ctx, store.llmConfig, [], [], thinking);
       setAnswer(ans.text);
@@ -191,58 +267,24 @@ function AiAdvisorCard({
 // ---------------------------------------------------------------------------
 
 function SimulatorCard({
-  vault,
-  totalValue,
   base,
-  weights,
+  years,
+  setYears,
+  expectedReturn,
+  setExpectedReturn,
+  contribution,
+  setContribution,
+  scenarios,
 }: {
-  vault: VaultBlob;
-  totalValue: number;
   base: string;
-  weights: { assetClass: string; pct: number }[];
+  years: number;
+  setYears: (v: number) => void;
+  expectedReturn: number;
+  setExpectedReturn: (v: number) => void;
+  contribution: number;
+  setContribution: (v: number) => void;
+  scenarios: FireScenarios;
 }) {
-  const now = Date.now();
-
-  // Cash-flow inputs: salary-authoritative income and trailing spending —
-  // the same rates the Home forecast trusts (DashboardView pattern).
-  const cash = useMemo(
-    () =>
-      forecastCashFlow(
-        0,
-        1,
-        vault.expenses,
-        vault.recurring ?? undefined,
-        base,
-        now,
-        vault.salary ?? null,
-      ),
-    [vault.expenses, vault.recurring, base, vault.salary, now],
-  );
-
-  const [years, setYears] = useState(15);
-  const [expectedReturn, setExpectedReturn] = useState(() =>
-    weights.length > 0
-      ? blendedReturn(weights.map((w) => ({ assetClass: w.assetClass, weightPct: w.pct })))
-      : 6,
-  );
-  const [contribution, setContribution] = useState(() =>
-    Math.max(0, Math.round(cash.monthlyIncome - cash.monthlyExpenses)),
-  );
-  const [annualSpend, setAnnualSpend] = useState(() => Math.round(cash.monthlyExpenses * 12));
-  const [withdrawalRate, setWithdrawalRate] = useState(4);
-
-  const scenarios = useMemo(
-    () => fireScenarios(totalValue, contribution, expectedReturn, years, now),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [totalValue, contribution, expectedReturn, years],
-  );
-
-  const target = fireNumber(annualSpend, withdrawalRate);
-  const yExpected = yearsToFire(scenarios.expected.points, target, now);
-  const yConservative = yearsToFire(scenarios.conservative.points, target, now);
-  const yOptimistic = yearsToFire(scenarios.optimistic.points, target, now);
-  const progressPct = target > 0 ? Math.min(100, (totalValue / target) * 100) : 0;
-
   const fmt = (v: number) => formatMoney(v, base);
 
   return (
@@ -291,19 +333,6 @@ function SimulatorCard({
           </div>
         </div>
       </div>
-
-      <FireCardBlock
-        base={base}
-        annualSpend={annualSpend}
-        setAnnualSpend={setAnnualSpend}
-        withdrawalRate={withdrawalRate}
-        setWithdrawalRate={setWithdrawalRate}
-        target={target}
-        progressPct={progressPct}
-        yConservative={yConservative}
-        yExpected={yExpected}
-        yOptimistic={yOptimistic}
-      />
     </>
   );
 }

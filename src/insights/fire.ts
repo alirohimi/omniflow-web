@@ -133,12 +133,55 @@ export function fireNumber(annualSpendBase: number, withdrawalRatePct: number): 
   return (annualSpendBase * 100) / withdrawalRatePct;
 }
 
+export interface FirePlanQuestionArgs {
+  /** money formatter from the caller (keeps this module app-import-free). */
+  fmt: (v: number) => string;
+  totalValue: number;
+  weightsText: string;
+  contribution: number;
+  expectedReturnPct: number;
+  years: number;
+  annualSpend: number;
+  withdrawalRatePct: number;
+  conservative: GrowthSeries;
+  expected: GrowthSeries;
+  optimistic: GrowthSeries;
+}
+
+const yrs = (v: number | null): string => (v != null ? `${v.toFixed(1)} yrs` : 'not within horizon');
+
 /**
- * Fractional years until the series first reaches `target`, linearly
- * interpolated between the two bracketing yearly points. Target reached at
- * or before the first yearly point → 0. Never reached → null. Empty series
- * → null.
+ * The AI advisor's self-contained question: embeds the USER-S CONFIGURED plan
+ * (their years, contribution, spend, withdrawal rate — not hardcoded values)
+ * and labels the scenarios correctly (optimistic = best case, conservative =
+ * worst case). No spending data → asks about allocation + growth only.
  */
+export function buildFirePlanQuestion(a: FirePlanQuestionArgs): string {
+  const m = a.fmt;
+  const parts =
+    `Analyze my FIRE plan: portfolio ${m(a.totalValue)} (${a.weightsText}); ` +
+    `investing ${m(a.contribution)}/mo at ${a.expectedReturnPct.toFixed(1)}%/yr for ${a.years} years → ` +
+    `conservative ${m(a.conservative.endValue)}, expected ${m(a.expected.endValue)}, ` +
+    `optimistic ${m(a.optimistic.endValue)}. `;
+  if (!(a.annualSpend > 0) || !(a.withdrawalRatePct > 0)) {
+    return (
+      parts +
+      'No spending data yet, so no FIRE number can be computed. ' +
+      'What are the biggest risks and the single highest-leverage change? Answer in flowing prose.'
+    );
+  }
+  const target = fireNumber(a.annualSpend, a.withdrawalRatePct);
+  const yO = yearsToFire(a.optimistic.points, target);
+  const yE = yearsToFire(a.expected.points, target);
+  const yC = yearsToFire(a.conservative.points, target);
+  return (
+    parts +
+    `FIRE target ${m(target)} (${a.withdrawalRatePct.toFixed(0)}% rule on ${m(a.annualSpend)}/yr spend): ` +
+    `best case ${yrs(yO)}, expected ${yrs(yE)}, worst case ${yrs(yC)}. ` +
+    'What are the biggest risks and the single highest-leverage change? Answer in flowing prose.'
+  );
+}
+
 export function yearsToFire(
   points: GrowthPoint[],
   target: number,
