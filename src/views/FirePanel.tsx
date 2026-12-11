@@ -31,6 +31,7 @@ import {
   fireScenarios,
   fireNumber,
   yearsToFire,
+  clampNum,
   type AllocationWeight,
   type FireScenarios,
 } from '../insights/fire';
@@ -77,6 +78,7 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
     Math.max(0, Math.round(cash.monthlyIncome - cash.monthlyExpenses)),
   );
   const [annualSpend, setAnnualSpend] = useState(() => Math.round(cash.monthlyExpenses * 12));
+  const annualSpendFallback = useMemo(() => Math.round(cash.monthlyExpenses * 12), []);
   const [withdrawalRate, setWithdrawalRate] = useState(4);
 
   const totalValue = portfolio?.totalValueBase ?? 0;
@@ -133,6 +135,7 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
       <FireCardBlock
         base={base}
         annualSpend={annualSpend} setAnnualSpend={setAnnualSpend}
+        annualSpendFallback={annualSpendFallback}
         withdrawalRate={withdrawalRate} setWithdrawalRate={setWithdrawalRate}
         target={target}
         progressPct={progressPct}
@@ -305,15 +308,15 @@ function SimulatorCard({
 
         <div className="fire-slider-row">
           <span className="muted small" style={{ minWidth: 110 }}>Horizon</span>
-          <input type="range" min={5} max={30} step={1} value={years}
-            onChange={(e) => setYears(Number(e.target.value))} aria-label="Years" />
-          <span className="fire-slider-val">{years} years</span>
+          <input type="number" inputMode="numeric" min={1} max={50} placeholder="15" value={years || ''}
+            onChange={(e) => setYears(clampNum(e.target.value, 15, 1, 50))} aria-label="Years" className="fire-num-input" />
+          <span className="muted small">years</span>
         </div>
         <div className="fire-slider-row">
           <span className="muted small" style={{ minWidth: 110 }}>Expected return</span>
-          <input type="range" min={1} max={15} step={0.5} value={expectedReturn}
-            onChange={(e) => setExpectedReturn(Number(e.target.value))} aria-label="Expected annual return" />
-          <span className="fire-slider-val">{expectedReturn.toFixed(1)}% / yr</span>
+          <input type="number" inputMode="decimal" min={0.5} max={30} step={0.5} placeholder="e.g. 7" value={expectedReturn || ''}
+            onChange={(e) => setExpectedReturn(clampNum(e.target.value, 6, 0.5, 30))} aria-label="Expected annual return" className="fire-num-input" />
+          <span className="muted small">% / yr</span>
         </div>
         <div className="fire-slider-row">
           <span className="muted small" style={{ minWidth: 110 }}>Invest / month</span>
@@ -487,6 +490,7 @@ function FireCardBlock({
   base,
   annualSpend,
   setAnnualSpend,
+  annualSpendFallback,
   withdrawalRate,
   setWithdrawalRate,
   target,
@@ -499,6 +503,7 @@ function FireCardBlock({
   base: string;
   annualSpend: number;
   setAnnualSpend: (v: number) => void;
+  annualSpendFallback: number;
   withdrawalRate: number;
   setWithdrawalRate: (v: number) => void;
   target: number;
@@ -515,15 +520,15 @@ function FireCardBlock({
 
       <div className="fire-slider-row">
         <span className="muted small" style={{ minWidth: 110 }}>Annual spending</span>
-        <input type="range" min={0} max={Math.max(120_000, annualSpend * 2)} step={500} value={annualSpend}
-          onChange={(e) => setAnnualSpend(Number(e.target.value))} aria-label="Annual spending" />
-        <span className="fire-slider-val">{fmt(annualSpend)}</span>
+        <input type="number" inputMode="decimal" min={0} step={500} placeholder="e.g. 48,000" value={annualSpend || ''}
+          onChange={(e) => setAnnualSpend(clampNum(e.target.value, annualSpendFallback, 0, 5_000_000))} aria-label="Annual spending" className="fire-num-input" />
+        <span className="muted small">/ yr</span>
       </div>
       <div className="fire-slider-row">
         <span className="muted small" style={{ minWidth: 110 }}>Withdrawal rate</span>
-        <input type="range" min={3} max={5} step={0.5} value={withdrawalRate}
-          onChange={(e) => setWithdrawalRate(Number(e.target.value))} aria-label="Withdrawal rate" />
-        <span className="fire-slider-val">{withdrawalRate.toFixed(1)}%</span>
+        <input type="number" inputMode="decimal" min={1} max={10} step={0.5} placeholder="4" value={withdrawalRate || ''}
+          onChange={(e) => setWithdrawalRate(clampNum(e.target.value, 4, 1, 10))} aria-label="Withdrawal rate" className="fire-num-input" />
+        <span className="muted small">%</span>
       </div>
 
       {target > 0 ? (

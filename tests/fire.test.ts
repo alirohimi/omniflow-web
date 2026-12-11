@@ -19,6 +19,7 @@ import {
   capsuleSegments,
   fanPath,
   fanArea,
+  clampNum,
   FIRE_RETURN_DEFAULTS,
 } from '../src/insights/fire';
 
@@ -222,5 +223,20 @@ describe('fanPath / fanArea', () => {
   it('fanArea closes to the bottom corners', () => {
     const a = fanArea(pts, 280, 90);
     expect(a).toContain(`L274,84 L0,84 Z`);
+  });
+});
+
+describe('clampNum', () => {
+  it('parses numbers and clamps to [min,max]', () => {
+    expect(clampNum('15', 15, 1, 50)).toBe(15);
+    expect(clampNum('99', 15, 1, 50)).toBe(50);
+    expect(clampNum('-3', 15, 1, 50)).toBe(1);
+  });
+  it('empty/invalid input falls back', () => {
+    expect(clampNum('', 15, 1, 50)).toBe(15);
+    expect(clampNum('abc', 6, 1, 50)).toBe(6);
+  });
+  it('decimal input works', () => {
+    expect(clampNum('4.5', 4, 1, 10)).toBeCloseTo(4.5, 6);
   });
 });

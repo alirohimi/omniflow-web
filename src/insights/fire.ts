@@ -286,3 +286,16 @@ export function yearsToFire(
   }
   return null;
 }
+
+/**
+ * Parse + clamp a number-field value for the FIRE advisor inputs. Empty or
+ * non-numeric input falls back to `fallback` (a sane default) so clearing a
+ * field never pushes NaN/0 into the engine.
+ */
+export function clampNum(raw: string, fallback: number, min: number, max: number): number {
+  const t = String(raw).trim();
+  if (t === '') return fallback; // empty field → restore the sensible default
+  const v = Number(t);
+  if (!Number.isFinite(v)) return fallback;
+  return Math.min(max, Math.max(min, v));
+}
