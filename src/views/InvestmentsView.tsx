@@ -14,6 +14,7 @@ import { Modal } from '../components/Sheet';
 import { EmergencyPanel } from './EmergencyPanel';
 import { SavingsGoalsPanel } from './SavingsGoalsPanel';
 import { AutoInvestPanel, ContributionPanel } from './AutoInvestPanel';
+import { FirePanel } from './FirePanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
 import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
@@ -107,7 +108,7 @@ export function InvestmentsView() {
   const [activePie, setActivePie] = useState<'account' | 'class' | 'holding'>('account');
   const [excludeReserve, setExcludeReserve] = useState(false);
   const [selectedSlice, setSelectedSlice] = useState<string | null>(null);
-  const [manageTab, setManageTab] = useState<'accounts' | 'add' | 'tools'>('accounts');
+  const [manageTab, setManageTab] = useState<'accounts' | 'add' | 'tools' | 'fire'>('accounts');
 
   // Rebalancer simulator (aligned with active Target Strategy & assets)
   const [deployEnabled, setDeployEnabled] = useState(false);
@@ -2103,6 +2104,9 @@ export function InvestmentsView() {
             <button type="button" className={manageTab === 'tools' ? 'on' : ''} onClick={() => setManageTab('tools')}>
               Reserve, Goals &amp; Auto-Invest
             </button>
+            <button type="button" className={manageTab === 'fire' ? 'on' : ''} onClick={() => setManageTab('fire')}>
+              FIRE &amp; Projection
+            </button>
           </div>
         </div>
 
@@ -2603,6 +2607,10 @@ export function InvestmentsView() {
               )}
             </div>
           </div>
+        )}
+
+        {manageTab === 'fire' && (
+          <FirePanel vault={vault} live={live} />
         )}
 
         {manageTab === 'tools' && (

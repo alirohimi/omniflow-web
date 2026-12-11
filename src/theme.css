@@ -958,6 +958,34 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
 }
 .gem-think-body .md * + * { margin-top: 4px; }
 
+/* FIRE & Projection panel */
+.fire-panel { display: flex; flex-direction: column; gap: 16px; }
+.fire-alloc-rows { display: flex; flex-direction: column; gap: 10px; }
+.fire-alloc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.fire-alloc-bar {
+  height: 8px; border-radius: 6px; background: var(--bg-2);
+  border: 1px solid var(--line); overflow: hidden;
+}
+.fire-alloc-fill {
+  height: 100%; border-radius: 6px;
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.75), rgba(56, 189, 248, 0.75));
+}
+.fire-slider-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.fire-slider-row input[type='range'] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.fire-slider-val { min-width: 92px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fire-cards { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.fire-card {
+  flex: 1 1 140px; padding: 10px 12px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.fire-card .muted { font-size: 11.5px; }
+.fire-card strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.fire-hero {
+  padding: 14px 16px; border-radius: 12px; margin-top: 10px;
+  background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.fire-hero strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+
 
 /* Markdown inside Gemini editorial response */
 .gem-ai-prose .md * + * { margin-top: 8px; }
