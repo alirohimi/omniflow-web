@@ -985,6 +985,14 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
   background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .fire-hero strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.fire-progress-track {
+  height: 8px; border-radius: 6px; margin-top: 8px;
+  background: color-mix(in srgb, var(--text) 10%, transparent); overflow: hidden;
+}
+.fire-progress-fill {
+  height: 100%; border-radius: 6px;
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.85), rgba(56, 189, 248, 0.85));
+}
 
 
 /* Markdown inside Gemini editorial response */
