@@ -99,7 +99,6 @@ export function NumField({
         focused.current = false;
         commit(raw);
       }}
-      max={max}
     />
   );
 }
