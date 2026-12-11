@@ -16,6 +16,9 @@ import {
   yearsToFire,
   fireScenarios,
   buildFirePlanQuestion,
+  capsuleSegments,
+  fanPath,
+  fanArea,
   FIRE_RETURN_DEFAULTS,
 } from '../src/insights/fire';
 
@@ -166,5 +169,58 @@ describe('buildFirePlanQuestion', () => {
   it('no-spend variant asks for data instead of a fake FIRE number', () => {
     const q = buildFirePlanQuestion({ ...base, annualSpend: 0 });
     expect(q).toContain('No spending data yet');
+  });
+});
+
+describe('capsuleSegments', () => {
+  it('splits weights into colored segments in order', () => {
+    const s = capsuleSegments([
+      { assetClass: 'equity-us', weightPct: 60 },
+      { assetClass: 'gold', weightPct: 20 },
+      { assetClass: 'cash', weightPct: 20 },
+    ]);
+    expect(s.map((x) => x.pct)).toEqual([60, 20, 20]);
+    expect(s[0].color).toContain('#818cf8');
+    expect(s[1].color).toContain('#38bdf8');
+  });
+
+  it('drops zero-weight classes and cycles colors', () => {
+    const s = capsuleSegments([
+      { assetClass: 'etf', weightPct: 0 },
+      { assetClass: 'gold', weightPct: 100 },
+    ]);
+    expect(s.length).toBe(1);
+    expect(s[0].assetClass).toBe('gold');
+  });
+
+  it('empty weights → no segments', () => {
+    expect(capsuleSegments([])).toEqual([]);
+  });
+});
+
+describe('fanPath / fanArea', () => {
+  const pts = [
+    { at: 0, value: 100 },
+    { at: 1000, value: 150 },
+    { at: 2000, value: 210 },
+  ];
+
+  it('scales points into the box and smooths with beziers', () => {
+    const p = fanPath(pts, 280, 90);
+    expect(p).toContain('C');
+    expect(p.startsWith('M')).toBe(true);
+    // last point lands at the right edge minus the 6px pad
+    expect(p).toMatch(/274[., ]/);
+    expect(p).not.toContain('NaN');
+  });
+
+  it('fewer than 2 points → empty path (chart hidden)', () => {
+    expect(fanPath([pts[0]], 280, 90)).toBe('');
+    expect(fanPath([], 280, 90)).toBe('');
+  });
+
+  it('fanArea closes to the bottom corners', () => {
+    const a = fanArea(pts, 280, 90);
+    expect(a).toContain(`L274,84 L0,84 Z`);
   });
 });

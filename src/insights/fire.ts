@@ -133,6 +133,92 @@ export function fireNumber(annualSpendBase: number, withdrawalRatePct: number): 
   return (annualSpendBase * 100) / withdrawalRatePct;
 }
 
+// ---------------------------------------------------------------------------
+// Visual helpers — capsule segments + scenario-fan SVG paths (pure, tested).
+// ---------------------------------------------------------------------------
+
+const CAPSULE_COLORS = ['#818cf8', '#38bdf8', '#4ade80', '#fbbf24', '#f472b6'];
+
+export interface CapsuleSegment {
+  assetClass: string;
+  pct: number;
+  color: string;
+}
+
+/** Split allocation weights into colored capsule segments (width = pct).
+ *  Zero-pct classes are dropped; colors cycle through the palette. */
+export function capsuleSegments(weights: AllocationWeight[]): CapsuleSegment[] {
+  const out: CapsuleSegment[] = [];
+  let i = 0;
+  for (const w of weights) {
+    if (!(w.weightPct > 0)) continue;
+    out.push({ assetClass: w.assetClass, pct: w.weightPct, color: CAPSULE_COLORS[i % CAPSULE_COLORS.length] });
+    i++;
+  }
+  return out;
+}
+
+/** Scale a series into width×height (6px bottom/right pad) and return a
+ *  smooth Catmull-Rom → cubic-bezier path. <2 points → '' (chart hidden). */
+export function fanPath(
+  points: { at: number; value: number }[],
+  width: number,
+  height: number,
+): string {
+  return fanRaw(points, width, height, false);
+}
+
+/** fanPath closed to the bottom corners — the gradient-fill area shape. */
+export function fanArea(
+  points: { at: number; value: number }[],
+  width: number,
+  height: number,
+): string {
+  return fanRaw(points, width, height, true);
+}
+
+function fanRaw(
+  points: { at: number; value: number }[],
+  width: number,
+  height: number,
+  close: boolean,
+): string {
+  if (points.length < 2) return '';
+  const xs = points.map((p) => p.at);
+  const vs = points.map((p) => p.value);
+  const xMin = Math.min(...xs);
+  const xMax = Math.max(...xs);
+  const vMin = Math.min(...vs);
+  const vMax = Math.max(...vs);
+  const spanX = Math.max(1e-9, xMax - xMin);
+  const spanY = Math.max(1e-9, vMax - vMin);
+  const pad = 6;
+  const w = Math.max(10, width - pad);
+  const h = Math.max(10, height - pad);
+  const xy = points.map((p) => ({
+    x: ((p.at - xMin) / spanX) * w,
+    y: h - ((p.value - vMin) / spanY) * h,
+  }));
+  if (xy.length === 2) {
+    const d = `M${xy[0].x.toFixed(1)},${xy[0].y.toFixed(1)} L${xy[1].x.toFixed(1)},${xy[1].y.toFixed(1)}`;
+    return close ? `${d} L${w},${h} L0,${h} Z` : d;
+  }
+  // Catmull-Rom → cubic bezier through every point.
+  let d = `M${xy[0].x.toFixed(1)},${xy[0].y.toFixed(1)}`;
+  for (let i = 0; i < xy.length - 1; i++) {
+    const p0 = xy[Math.max(0, i - 1)];
+    const p1 = xy[i];
+    const p2 = xy[i + 1];
+    const p3 = xy[Math.min(xy.length - 1, i + 2)];
+    const c1x = p1.x + (p2.x - p0.x) / 6;
+    const c1y = p1.y + (p2.y - p0.y) / 6;
+    const c2x = p2.x - (p3.x - p1.x) / 6;
+    const c2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
+  }
+  return close ? `${d} L${w},${h} L0,${h} Z` : d;
+}
+
 export interface FirePlanQuestionArgs {
   /** money formatter from the caller (keeps this module app-import-free). */
   fmt: (v: number) => string;
