@@ -1,0 +1,130 @@
+// ============================================================================
+// OmniFlow — tests for insights/fire.ts (FIRE & projection engine):
+//   (1) blendedReturn: allocation weighting, overrides, empty fallback;
+//   (2) projectGrowth: monthly compounding, end-of-month contributions,
+//       one point per year, hand-checked literal;
+//   (3) fireNumber: 4%-rule target + guards + rate extremes;
+//   (4) yearsToFire: crossing, interpolation, never-reaches, already-there;
+//   (5) fireScenarios: conservative < expected < optimistic + floor clamp.
+// ============================================================================
+
+import { describe, expect, it } from 'vitest';
+import {
+  blendedReturn,
+  projectGrowth,
+  fireNumber,
+  yearsToFire,
+  fireScenarios,
+  FIRE_RETURN_DEFAULTS,
+} from '../src/insights/fire';
+
+const YEAR = 31_536_000_000;
+const NOW = 1_700_000_000_000;
+
+describe('blendedReturn', () => {
+  it('weights by allocation', () => {
+    const r = blendedReturn([
+      { assetClass: 'equity-us', weightPct: 60 },
+      { assetClass: 'gold', weightPct: 40 },
+    ]);
+    expect(r).toBeCloseTo(5.8, 6); // 0.6×7 + 0.4×4
+  });
+
+  it('honors overrides', () => {
+    const r = blendedReturn([{ assetClass: 'equity-us', weightPct: 100 }], { 'equity-us': 10 });
+    expect(r).toBeCloseTo(10, 6);
+  });
+
+  it('falls back to a neutral 5 when empty or all-zero', () => {
+    expect(blendedReturn([])).toBe(5);
+    expect(blendedReturn([{ assetClass: 'etf', weightPct: 0 }])).toBe(5);
+  });
+
+  it('defaults cover every known class', () => {
+    for (const c of ['equity-us', 'equity-local', 'etf', 'gold', 'crypto', 'cash', 'mmf', 'other']) {
+      expect(FIRE_RETURN_DEFAULTS[c]).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('projectGrowth', () => {
+  it('hand-check: 100k + 500/mo at 5% for 1 year', () => {
+    // r = 1.05^(1/12) − 1; value = 100000×1.05 + 500×Σ_{k=0..11}(1+r)^k
+    // = 105000 + 500 × 12.2722616… = 111 136.13
+    const { points, endValue } = projectGrowth(100_000, 500, 5, 1, NOW);
+    expect(points.length).toBe(1);
+    expect(points[0].at).toBe(NOW + YEAR);
+    expect(endValue).toBeCloseTo(111_136.13, 0);
+    expect(points[0].value).toBeCloseTo(111_136.13, 0);
+  });
+
+  it('produces exactly one point per year, end of year N', () => {
+    const { points } = projectGrowth(10_000, 100, 6, 15, NOW);
+    expect(points.length).toBe(15);
+    expect(points[0].at).toBe(NOW + YEAR);
+    expect(points[14].at).toBe(NOW + 15 * YEAR);
+    // strictly growing for positive return + contribution
+    for (let i = 1; i < points.length; i++) expect(points[i].value).toBeGreaterThan(points[i - 1].value);
+  });
+
+  it('zero start + zero contribution stays flat at zero', () => {
+    const { endValue } = projectGrowth(0, 0, 7, 10, NOW);
+    expect(endValue).toBe(0);
+  });
+});
+
+describe('fireNumber', () => {
+  it('4% rule: annual spend × 25', () => {
+    expect(fireNumber(48_000, 4)).toBe(1_200_000);
+  });
+  it('rate extremes: 3% → ×33.33…, 5% → ×20', () => {
+    expect(fireNumber(48_000, 3)).toBeCloseTo(1_600_000, 6);
+    expect(fireNumber(48_000, 5)).toBe(960_000);
+  });
+  it('guards non-positive spend', () => {
+    expect(fireNumber(0, 4)).toBe(0);
+    expect(fireNumber(-5, 4)).toBe(0);
+  });
+});
+
+describe('yearsToFire', () => {
+  const pts = [
+    { at: NOW + YEAR, value: 100_000 },
+    { at: NOW + 2 * YEAR, value: 120_000 },
+    { at: NOW + 3 * YEAR, value: 140_000 },
+  ];
+
+  it('interpolates a crossing between two yearly points', () => {
+    expect(yearsToFire(pts, 110_000, NOW)).toBeCloseTo(1.5, 6);
+  });
+
+  it('exact hit on a point lands on that year', () => {
+    expect(yearsToFire(pts, 140_000, NOW)).toBeCloseTo(3, 6);
+  });
+
+  it('target already reached at/before year 1 → 0', () => {
+    expect(yearsToFire(pts, 100_000, NOW)).toBe(0);
+  });
+
+  it('never reaches the target → null', () => {
+    expect(yearsToFire(pts, 999_999, NOW)).toBeNull();
+  });
+
+  it('empty series → null', () => {
+    expect(yearsToFire([], 10_000, NOW)).toBeNull();
+  });
+});
+
+describe('fireScenarios', () => {
+  it('orders conservative < expected < optimistic', () => {
+    const s = fireScenarios(100_000, 1_000, 6, 10, NOW);
+    expect(s.conservative.endValue).toBeLessThan(s.expected.endValue);
+    expect(s.expected.endValue).toBeLessThan(s.optimistic.endValue);
+  });
+
+  it('clamps the conservative floor at 0.5% (never negative growth)', () => {
+    const s = fireScenarios(100_000, 1_000, 1, 10, NOW);
+    // 0.5% annual over 10y strictly grows past the pure contributions line
+    expect(s.conservative.endValue).toBeGreaterThan(100_000);
+  });
+});

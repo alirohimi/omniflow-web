@@ -1,0 +1,159 @@
+// ============================================================================
+// OmniFlow — FIRE & projection engine (pure, $0, offline).
+//
+// Deterministic long-horizon projection behind the FIRE & Projection panel:
+//   * blendedReturn  — the user's ACTUAL allocation weighted by per-class
+//     nominal return assumptions, so the default expected return reflects
+//     what they hold, not a generic figure.
+//   * projectGrowth  — monthly compounding with the monthly surplus invested
+//     from month 1 (owner decision); one point per year for the chart.
+//   * fireNumber     — the 4% rule: target = annual spend × 100/rate.
+//   * yearsToFire    — first crossing of the target on a growth series,
+//     linearly interpolated between yearly points.
+//   * fireScenarios  — Conservative (−2pp) / Expected / Optimistic (+2pp).
+//
+// Pure & stateless: no app imports, `now` injectable, trivially testable.
+// ============================================================================
+
+export interface AllocationWeight {
+  assetClass: string;
+  /** 0–100 (need not sum to exactly 100; normalized internally). */
+  weightPct: number;
+}
+
+/** Default nominal annual return assumptions per asset class, percent.
+ *  Long-run, after-inflation-ish planning figures — deliberately moderate. */
+export const FIRE_RETURN_DEFAULTS: Record<string, number> = {
+  'equity-us': 7,
+  'equity-local': 7,
+  etf: 7,
+  gold: 4,
+  crypto: 15,
+  cash: 3,
+  mmf: 3,
+  other: 5,
+};
+
+/** Allocation-weighted nominal annual return, percent. Zero-weight classes
+ *  are ignored; empty/all-zero weights → 5 (a neutral "balanced" fallback). */
+export function blendedReturn(
+  weights: AllocationWeight[],
+  overrides?: Record<string, number>,
+): number {
+  let total = 0;
+  let acc = 0;
+  for (const w of weights) {
+    if (!(w.weightPct > 0)) continue;
+    const rate = overrides?.[w.assetClass] ?? FIRE_RETURN_DEFAULTS[w.assetClass] ?? 5;
+    acc += w.weightPct * rate;
+    total += w.weightPct;
+  }
+  if (!(total > 0)) return 5;
+  return acc / total;
+}
+
+export interface GrowthPoint {
+  /** epoch ms at the end of the projection year. */
+  at: number;
+  /** end-of-year value, base currency. */
+  value: number;
+}
+
+export interface GrowthSeries {
+  points: GrowthPoint[];
+  endValue: number;
+}
+
+const YEAR_MS = 31_536_000_000; // 365d — a planning year, leap-agnostic
+
+/**
+ * Monthly compounding: monthlyRate = (1+annual)^(1/12) − 1;
+ * value_m = value_{m-1} × (1+monthlyRate) + contribution, contribution added
+ * at the END of each month, m = 1..years×12 (owner decision: surplus is
+ * invested from month 1 and compounds). Emits ONE point per year — end of
+ * year y at now + y×YEAR_MS. points[0] is the end of year 1; the start value
+ * itself is NOT a point. `now` defaults to Date.now() (injectable for tests).
+ */
+export function projectGrowth(
+  startValueBase: number,
+  monthlyContributionBase: number,
+  annualReturnPct: number,
+  years: number,
+  now: number = Date.now(),
+): GrowthSeries {
+  const nYears = Math.max(1, Math.floor(years));
+  const monthlyRate = Math.pow(1 + annualReturnPct / 100, 1 / 12) - 1;
+  const start = Number.isFinite(startValueBase) && startValueBase > 0 ? startValueBase : 0;
+  const contribution =
+    Number.isFinite(monthlyContributionBase) && monthlyContributionBase > 0 ? monthlyContributionBase : 0;
+
+  const points: GrowthPoint[] = [];
+  let value = start;
+  for (let m = 1; m <= nYears * 12; m++) {
+    value = value * (1 + monthlyRate) + contribution;
+    if (m % 12 === 0) {
+      points.push({ at: now + (m / 12) * YEAR_MS, value });
+    }
+  }
+  return { points, endValue: points.length > 0 ? points[points.length - 1].value : start };
+}
+
+export interface FireScenarios {
+  conservative: GrowthSeries;
+  expected: GrowthSeries;
+  optimistic: GrowthSeries;
+}
+
+/** Conservative = expected − 2pp, Optimistic = expected + 2pp, both floored
+ *  at 0.5% so a low expected return can never project NEGATIVE growth. */
+export function fireScenarios(
+  startValueBase: number,
+  monthlyContributionBase: number,
+  expectedReturnPct: number,
+  years: number,
+  now: number = Date.now(),
+): FireScenarios {
+  const expected = Number.isFinite(expectedReturnPct) ? expectedReturnPct : 5;
+  const conservative = Math.max(0.5, expected - 2);
+  const optimistic = Math.max(0.5, expected + 2);
+  return {
+    conservative: projectGrowth(startValueBase, monthlyContributionBase, conservative, years, now),
+    expected: projectGrowth(startValueBase, monthlyContributionBase, expected, years, now),
+    optimistic: projectGrowth(startValueBase, monthlyContributionBase, optimistic, years, now),
+  };
+}
+
+/**
+ * FIRE target via the 4% rule: target = annual spend × 100 / withdrawalRate
+ * (rate 4 → ×25; 3% → ×33.3; 5% → ×20). Returns 0 when annualSpend <= 0 —
+ * the panel shows a "set your expenses" hint instead of a fake number.
+ */
+export function fireNumber(annualSpendBase: number, withdrawalRatePct: number): number {
+  if (!(annualSpendBase > 0) || !(withdrawalRatePct > 0)) return 0;
+  return (annualSpendBase * 100) / withdrawalRatePct;
+}
+
+/**
+ * Fractional years until the series first reaches `target`, linearly
+ * interpolated between the two bracketing yearly points. Target reached at
+ * or before the first yearly point → 0. Never reached → null. Empty series
+ * → null.
+ */
+export function yearsToFire(
+  points: GrowthPoint[],
+  target: number,
+  now: number = Date.now(),
+): number | null {
+  void now; // kept for call-site symmetry / future anchored epochs
+  if (!(target > 0) || points.length === 0) return null;
+  if (points[0].value >= target) return 0;
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const cur = points[i];
+    if (cur.value >= target && prev.value < target) {
+      const year = i + (target - prev.value) / (cur.value - prev.value);
+      return year;
+    }
+  }
+  return null;
+}
