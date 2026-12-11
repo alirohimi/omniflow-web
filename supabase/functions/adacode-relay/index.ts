@@ -1,10 +1,9 @@
 // adacode-relay — stateless CORS-open BYOK relay for CORS-less LLM gateways.
 //
-// Lives on the MAIN Supabase project (tewaulkfcrakeyedxunj) so the browser
-// can read LLM responses. The old host project (ijwpyikc...) is dead, which
-// broke every adacode LLM call with an opaque "Load failed" — the coach then
-// silently fell back to the on-device rule engine. This function restores the
-// path.
+// Lives on the main Supabase project (tewaulkfcrakeyedxunj) so the browser
+// can read LLM responses. The old host project is dead, which broke every
+// adacode LLM call with an opaque "Load failed" — the coach then silently fell
+// back to the on-device rule engine. This function restores the path.
 //
 // PROBLEM: api.adacode.ai sends CORS headers on the OPTIONS preflight ONLY and
 // echoes ZERO access-control-allow-origin on actual responses (200 success,
@@ -17,18 +16,22 @@
 // stays honest: the key transits per-request over HTTPS, is stored nowhere,
 // and never ships in the client bundle.
 //
-// DEPLOY (free tier, $0) — via Supabase CLI or Management API:
-//   supabase functions deploy adacode-relay --project-ref <ref>
-//   The function config MUST set verify_jwt = false (Edge Functions are
-//   JWT-gated by default; without it the browser gets a 401 before relay
-//   logic runs). With the Management API, pass the config via
-//   POST /v1/projects/<ref>/functions and set "verify_jwt": false.
+// ROOT CAUSE OF THE HANG (fixed 2026-12-11): this file previously used the
+// OLD `export default { handler }` module format, which the current
+// Deno-based Edge Runtime does not recognize — so the function was ACTIVE but
+// never responded (cold-start hang). The working `yahoo-quote` function uses
+// `Deno.serve()`. This is now aligned to that format.
+//
+// DEPLOY (free tier, $0) — via the Management API:
+//   POST /v1/projects/<ref>/functions   (body: {name, slug, body, entrypoint,
+//   verify_jwt:false})
+//   verify_jwt MUST be false (the browser sends no Supabase JWT).
 //
 // CLIENT WIRING: point the adacode provider branch's endpoint at
 //   https://<ref>.functions.supabase.co/adacode-relay
-// (i.e. set VITE_ADACODE_RELAY_URL in CI secrets). Request/response shapes
-// are unchanged (OpenAI-compatible), so existing provider extractors and the
-// testLLMKey health probe keep working.
+// (i.e. set VITE_ADACODE_RELAY_URL / public/adacode-relay.json). Request/
+// response shapes are unchanged (OpenAI-compatible), so existing provider
+// extractors and the testLLMKey health probe keep working.
 
 const UPSTREAM = "https://api.adacode.ai/v1/chat/completions";
 
@@ -46,47 +49,56 @@ function jsonError(status: number, message: string): Response {
   });
 }
 
-export default {
-  async handler(req: Request): Promise<Response> {
-    if (req.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS });
-    }
-    if (req.method !== "POST") {
-      return jsonError(405, "POST only (OPTIONS preflight allowed)");
-    }
-    const auth = req.headers.get("authorization");
-    if (!auth || !auth.startsWith("Bearer ")) {
-      return jsonError(401, "Missing or malformed Authorization: Bearer ***");
-    }
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return jsonError(400, "Invalid JSON body");
-    }
-    let up: Response;
-    try {
-      up = await fetch(UPSTREAM, {
+Deno.serve(async (req: Request): Promise<Response> => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS });
+  }
+  if (req.method !== "POST") {
+    return jsonError(405, "POST only (OPTIONS preflight allowed)");
+  }
+  const auth = req.headers.get("authorization");
+  if (!auth || !auth.startsWith("Bearer ")) {
+    return jsonError(401, "Missing or malformed Authorization: Bearer ***");
+  }
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return jsonError(400, "Invalid JSON body");
+  }
+  // Server-side held adaCode key (Supabase secret ADA_KEY). When set, the
+  // browser's placeholder key is ignored and THIS authenticates upstream —
+  // matching the Node relay design where the relay "holds its own secret".
+  // When ADA_KEY is not set, fall back to the caller's own key (BYOK).
+  const serverKey = Deno.env.get("ADA_KEY")?.trim();
+  const effectiveKey = serverKey || auth.slice("Bearer ".length).trim();
+
+  let up: Response;
+  try {
+    up = await fetch(
+      UPSTREAM,
+      {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          authorization: auth,
+          authorization: `Bearer ${effectiveKey}`,
         },
         body: JSON.stringify(body),
-      });
-    } catch (e) {
-      return jsonError(
-        502,
-        `Relay fetch to upstream failed: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
-    const text = await up.text();
-    return new Response(text, {
-      status: up.status,
-      headers: {
-        ...CORS,
-        "content-type": up.headers.get("content-type") ?? "application/json",
+        signal: AbortSignal.timeout(60_000),
       },
-    });
-  },
-};
+    );
+  } catch (e) {
+    return jsonError(
+      502,
+      `Relay fetch to upstream failed: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+  const text = await up.text();
+  return new Response(text, {
+    status: up.status,
+    headers: {
+      ...CORS,
+      "content-type": up.headers.get("content-type") ?? "application/json",
+    },
+  });
+});
