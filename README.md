@@ -126,3 +126,70 @@ src/services/admin.ts      admin / member directory / LLM-policy rows
 supabase/config.toml       local stack config (CORS, auth, ports)
 supabase/migrations/       0001–0005, applied automatically on start
 ```
+
+## Production deploy (custom root domain)
+
+The default deploy targets are **Cloudflare Pages** and **Vercel** on a custom
+root domain — the app lives at the domain root `/`, not at a `/omniflow-web/`
+subpath. The Vite base is env-driven (`vite.config.ts` reads `process.env.BASE_URL || '/'`),
+so root-domain builds need **no `BASE_URL`** and no source changes. All 8 build-time
+env vars are documented in `.env.example` — **placeholders only, never commit real keys**.
+
+### Build-time env vars (all optional)
+
+| Var | Purpose | Local default when unset |
+|-----|---------|--------------------------|
+| `VITE_SUPABASE_URL` | Supabase project origin (cloud sync + derived relay base) | app runs local-only |
+| `VITE_SUPABASE_ANON_KEY` | Supabase anon (public) key for REST/Realtime | cloud sync off |
+| `VITE_SUPABASE_REST_URL` | optional override when auth + PostgREST live on different origins | derived from `VITE_SUPABASE_URL` |
+| `VITE_YAHOO_RELAY_URL` | CORS-open Yahoo quote relay | derived from `VITE_SUPABASE_URL` |
+| `VITE_ADACODE_RELAY_URL` | CORS-open LLM relay for the adacode BYOK provider (priority: `public/adacode-relay.json` > this var > in-source default) | in-source default relay |
+| `VITE_OWNIFLOW_VAULT_TABLE` | vault table name | `omniflow_vaults` |
+| `VITE_OWNIFLOW_TABLES` | optional JSON table-name overrides | all defaults |
+| `VITE_SITE_URL` | canonical origin for `<link rel="canonical">`, `og:url`/`og:image`, `twitter:image` and `sitemap.xml` (injected at build time by `siteMetaPlugin` in `vite.config.ts`) | URL-dependent tags omitted; `robots.txt`/`sitemap.xml` degrade to `https://omniflow.example` |
+
+### Cloudflare Pages (default target)
+
+Dashboard: Pages → Create → Project (Git connect to `alirohimi/omniflow-web`):
+
+- **Build command:** `npm run build`
+- **Output directory:** `dist`
+- **Environment variables** (project Settings → Environment variables, Production scope): the 8 `VITE_` names above with real values (e.g. `VITE_SITE_URL=https://app.omniflow.com`).
+- **Do NOT set `BASE_URL`** (or set it empty) → vite base `/` (root domain).
+
+`public/_redirects` (SPA catch-all `/* /index.html 200`) and `public/_headers`
+(CSP, `X-Frame-Options: DENY`, nosniff, Referrer-Policy, immutable `/assets/*`,
+no-cache `/sw.js` + `/index.html`) ship in `dist/` and are applied by CF Pages.
+Custom domain: Pages → Custom domains → add your domain (Pages supplies the DNS target).
+Post-deploy: unknown paths return 200 (SPA shell); `/sw.js` and `/index.html`
+return `Cache-Control: no-cache…`.
+
+### Vercel (alternative target)
+
+Dashboard: Import Git → framework preset **Vite**:
+
+- **Build command:** `npm run build`
+- **Output directory:** `dist`
+- **Environment variables** (Project Settings → Environment Variables, Production + Preview): the same 8 `VITE_` names with real values.
+- `vercel.json` (repo root) is auto-detected: SPA catch-all rewrite to
+  `/index.html` + the same security-header set as `public/_headers`.
+  Do **not** set `BASE_URL`. Custom domain: Project → Settings → Domains.
+
+### File ownership per host
+
+- `public/_redirects` and `public/_headers` are **Cloudflare Pages-specific** (inert static files on Vercel/GH Pages).
+- `vercel.json` is **Vercel-specific** (lives at repo root, never copied into `dist/`).
+- `robots.txt`, `sitemap.xml`, `404.html`, `favicon.ico` are shared — in `public/`,
+  so they land in `dist/` on every host. `404.html` is the custom dark page for
+  hosts that produce a true 404 (GitHub Pages, direct `/404` file requests).
+
+### GitHub Pages subpath fallback (legacy, not the default)
+
+If the GitHub Pages project target is still needed, `.github/workflows/pages.yml`
+keeps `PAGES_BASE: /omniflow-web/` — it builds with `BASE_URL=/omniflow-web/`
+so assets resolve under the project subpath. The SW (relative cache keys via
+`self.location`), manifest (`start_url "./"` / `scope "./"`), and the relay fetch
+(`${BASE_URL}adacode-relay.json`) are all subpath-safe by construction. Delete
+`PAGES_BASE` (and the `BASE_URL` wiring in the "Typecheck + build" step) when
+the Pages target is retired.
+

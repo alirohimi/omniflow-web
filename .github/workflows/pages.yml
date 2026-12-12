@@ -17,7 +17,12 @@ concurrency:
   group: pages
   cancel-in-progress: true
 
-# GitHub Pages serves this repo at a project subpath (no user-site repo).
+# SUBPATH FALLBACK ONLY — not the default. The default deploy targets are
+# Cloudflare Pages and Vercel on a custom ROOT domain, built with BASE_URL
+# unset (vite base '/'). PAGES_BASE is kept solely so this legacy GitHub
+# Pages project-subpath fallback still builds; delete this env var (and the
+# BASE_URL wiring at the "Typecheck + build" step) when the Pages target is
+# retired. (An empty BASE_URL is safe: vite.config.ts falls back to '/'.)
 env:
   PAGES_BASE: /omniflow-web/
 

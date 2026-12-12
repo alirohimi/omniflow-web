@@ -11,6 +11,20 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icon-180.png" />
+    <link rel="icon" href="favicon.ico" />
+    <!-- OmniFlow production SEO. URL-independent tags below are static; the
+         %SITE_URL_META% marker is replaced at build time by siteMetaPlugin in
+         vite.config.ts with absolute-URL tags (canonical, og:url, og:image,
+         twitter:image) when VITE_SITE_URL is set, or removed when unset
+         (graceful degradation — static tags still ship). -->
+    <meta property="og:title" content="OmniFlow — Private Finance" />
+    <meta property="og:description" content="Zero-cost, private, offline-first personal finance PWA. No backend. Your data stays encrypted in your browser." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="OmniFlow" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="OmniFlow — Private Finance" />
+    <meta name="twitter:description" content="Zero-cost, private, offline-first personal finance PWA. Your data stays encrypted in your browser." />
+    <!-- %SITE_URL_META% -->
     <title>OmniFlow — Private Finance</title>
     <style>
       /* Minimal critical CSS so first paint is not jarring before React mounts.

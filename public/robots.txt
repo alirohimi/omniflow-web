@@ -1,0 +1,10 @@
+# OmniFlow — personal-finance PWA. Fully client-side; crawling the shell is
+# harmless but low-value. Allow the shell; keep the runtime relay config out.
+User-agent: *
+Allow: /
+Disallow: /adacode-relay.json
+
+# Sitemap URL is filled at build time from VITE_SITE_URL (vite.config.ts
+# siteMetaPlugin closeBundle); when the var is unset it degrades to the
+# documented example domain https://omniflow.example.
+Sitemap: %VITE_SITE_URL%/sitemap.xml
