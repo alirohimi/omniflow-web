@@ -341,7 +341,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
       <div className="grid-12">
         {/* Left column (7/12): Net worth trend + Cashflow forecast + Recent highlights */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-          <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card">
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 16 }}>Net Worth Trend</h2>
@@ -378,7 +378,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
           </div>
 
           {forecast && (
-            <div className="card" style={{ marginBottom: 0 }}>
+            <div className="card">
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: 16 }}>6-Month Cashflow Projection</h2>
@@ -421,7 +421,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
           )}
 
           {topExpenses.length > 0 && (
-            <div className="card" style={{ marginBottom: 0 }}>
+            <div className="card">
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                 <h2 style={{ margin: 0, fontSize: 16 }}>Biggest Spending (7d)</h2>
                 <button className="btn ghost sm" onClick={() => onOpenTab('expenses')}>
@@ -446,12 +446,12 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
         {/* Right column (5/12): AI Summary + Salary + Safety Net + Budgets + Bills + Debts + Tips */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
           {aiLoading ? (
-            <div className="card ai-summary-card" style={{ marginBottom: 0 }}>
+            <div className="card ai-summary-card">
               <span className="spinner sm" />
               <span className="muted" style={{ marginLeft: 8, fontSize: 13 }}>Getting your summary…</span>
             </div>
           ) : aiSummary ? (
-            <div className="card ai-summary-card" style={{ marginBottom: 0 }}>
+            <div className="card ai-summary-card">
               <div className="ai-summary-header">
                 <span className={`chip sm ${aiSummary.source === 'llm' ? 'ok' : ''}`}>
                   {aiSummary.source === 'llm' ? 'AI summary' : 'Quick summary'}
@@ -465,7 +465,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
 
           <SalaryInputCard baseCurrency={base} store={store} />
 
-          <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card">
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <h2 style={{ margin: 0, fontSize: 16 }}>Safety Net</h2>
               <button className="btn ghost sm" onClick={() => onOpenTab('investments')}>
@@ -494,7 +494,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
           </div>
 
           {budgetLines.length > 0 && (
-            <div className="card" style={{ marginBottom: 0 }}>
+            <div className="card">
               <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Budgets</h2>
               {budgetLines.map((b) => (
                 <div key={b.id} style={{ marginBottom: 10 }}>
@@ -518,7 +518,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
           )}
 
           {nextBills.length > 0 && (
-            <div className="card" style={{ marginBottom: 0 }}>
+            <div className="card">
               <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Upcoming Bills</h2>
               <div className="list">
                 {nextBills.map((b) => (
@@ -541,7 +541,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
           )}
 
           {debtPlan && debtPlan.months > 0 && (
-            <div className="card" style={{ marginBottom: 0 }}>
+            <div className="card">
               <h2 style={{ margin: '0 0 6px', fontSize: 16 }}>Debt Payoff</h2>
               <div style={{ fontSize: 20, fontWeight: 800, fontFamily: 'var(--font-display)' }}>
                 {Math.floor(debtPlan.months / 12) > 0
@@ -555,7 +555,7 @@ export function DashboardView({ onOpenTab }: { onOpenTab: (t: Tab) => void }) {
           )}
 
           {advice.length > 0 && (
-            <div className="card" style={{ marginBottom: 0 }}>
+            <div className="card">
               <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Insights &amp; Alerts</h2>
               <div className="list">
                 {advice.map((a) => (

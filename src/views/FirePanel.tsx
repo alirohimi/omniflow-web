@@ -97,7 +97,7 @@ export function FirePanel({ vault, live }: { vault: VaultBlob; live: LiveData })
   // Data guard: the planner needs holdings to mean anything.
   if (vault.accounts.length === 0 || portfolio == null || portfolio.totalValueBase <= 0) {
     return (
-      <div className="card" style={{ marginBottom: 0 }}>
+      <div className="card">
         <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>FIRE &amp; Projection</h2>
         <p className="muted small" style={{ margin: 0 }}>
           Add a portfolio first — the planner needs your holdings to project anything.
@@ -243,7 +243,7 @@ function AiAdvisorCard({
   };
 
   return (
-    <div className="card" style={{ marginBottom: 0 }}>
+    <div className="card">
       <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>AI advisor</h2>
       {llmAllowed ? (
         <>
@@ -303,7 +303,7 @@ function SimulatorCard({
 
   return (
     <>
-      <div className="card" style={{ marginBottom: 16 }}>
+      <div className="card">
         <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Projection simulator</h2>
 
         <div className="fire-slider-row">
@@ -380,7 +380,7 @@ function AllocationCard({
   };
 
   return (
-    <div className="card" style={{ marginBottom: 16 }}>
+    <div className="card">
       <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Current allocation</h2>
       <div className="row" style={{ gap: 14, flexWrap: 'wrap', marginBottom: 12 }}>
         <div>
@@ -507,7 +507,7 @@ function FireCardBlock({
 }) {
   const fmt = (v: number) => formatMoney(v, base);
   return (
-    <div className="card" style={{ marginBottom: 0 }}>
+    <div className="card">
       <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>FIRE number &amp; timeline</h2>
 
       <div className="fire-slider-row">

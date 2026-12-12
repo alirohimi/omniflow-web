@@ -1463,7 +1463,7 @@ export function InvestmentsView() {
           role="region"
           aria-label="Valuation overrides active"
           style={{
-            marginBottom: 16,
+            margin: '12px 0 16px',
             padding: '12px 16px',
             borderColor: 'color-mix(in srgb, var(--warn) 45%, var(--line))',
             background: 'color-mix(in srgb, var(--warn) 8%, var(--card))',
@@ -1800,7 +1800,7 @@ export function InvestmentsView() {
 
       {/* ==================== MAIN 2-COL GRID: ALLOCATION + INSPECTOR ==================== */}
       <div className="grid-12">
-        <section className="card" style={{ margin: 0 }}>
+        <section className="card">
           <div className="row" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
             <div>
               <h2 style={{ margin: 0 }}>Asset Allocation</h2>
@@ -1842,7 +1842,7 @@ export function InvestmentsView() {
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {/* Selected Asset / Overall Detail Inspector */}
-          <section className="card" style={{ margin: 0 }}>
+          <section className="card">
             <div className="row" style={{ alignItems: 'flex-start', marginBottom: 14 }}>
               <div>
                 <span className="kpi-tag">{inspector.tag}</span>
@@ -1882,7 +1882,7 @@ export function InvestmentsView() {
           </section>
 
           {/* Best-practice Target Strategy Card: visual mix bar, Actual vs Target drift, & validated custom editor */}
-          <section className="card" style={{ margin: 0 }}>
+          <section className="card">
             <div className="row" style={{ marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
               <div>
                 <h2 style={{ margin: 0 }}>Target Strategy</h2>
@@ -2179,7 +2179,7 @@ export function InvestmentsView() {
         {manageTab === 'add' && (
           <div className="grid-2">
             <Disclosure id="accounts" title="1. New Account" defaultOpen>
-              <div className="card" style={{ margin: 0 }}>
+              <div className="card">
                 <h2 className="disclosure-desktop-title">1. New Account</h2>
                 <p className="small muted" style={{ margin: '0 0 10px' }}>
                   {isRobo
@@ -2321,7 +2321,7 @@ export function InvestmentsView() {
             </Disclosure>
 
             <Disclosure id="add-holding" title="2. Add Holding to Account" defaultOpen>
-              <div className="card" style={{ margin: 0 }}>
+              <div className="card">
                 <h2 className="disclosure-desktop-title">2. Add Holding to Account</h2>
                 {vault.accounts.length === 0 ? (
                   <div className="empty">
@@ -2418,7 +2418,7 @@ export function InvestmentsView() {
 
         {manageTab === 'accounts' && (
           <div className="grid-2">
-            <div className="card" style={{ margin: 0 }}>
+            <div className="card">
               <div className="row" style={{ marginBottom: 8 }}>
                 <h2 style={{ margin: 0 }}>Your Accounts ({vault.accounts.length})</h2>
                 <button className="btn ghost sm" onClick={() => setManageTab('add')}>+ New Account</button>
@@ -2589,7 +2589,7 @@ export function InvestmentsView() {
               )}
             </div>
 
-            <div className="card" style={{ margin: 0 }}>
+            <div className="card">
               <div className="row" style={{ marginBottom: 8 }}>
                 <h2 style={{ margin: 0 }}>Holdings ({vault.holdings.length})</h2>
                 <button className="btn ghost sm" onClick={() => setManageTab('add')}>+ Add Holding</button>

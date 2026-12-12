@@ -232,7 +232,7 @@ export function SettingsView() {
 
       <div className="grid-2" style={{ alignItems: 'start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-          <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card">
             <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Preferences</h2>
             <label className="field"><span>Display name</span>
               <input value={prefs.displayName} onChange={(e) => store.setPrefs({ displayName: e.target.value })} />
@@ -263,7 +263,7 @@ export function SettingsView() {
             </div>
           </div>
 
-          <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card">
             <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>AI Assistant</h2>
             {store.llmConfig ? (
               <div className="notice" style={{ borderColor: 'var(--ok, #2e7d32)' }}>
@@ -308,7 +308,7 @@ export function SettingsView() {
             )}
           </div>
 
-          <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card">
             <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Data &amp; Export</h2>
             <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
               <button className="btn ghost sm" onClick={() => store.lock()}>Lock vault now</button>
@@ -348,7 +348,7 @@ export function SettingsView() {
             </p>
           </div>
 
-          <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card">
             <h2 style={{ margin: '0 0 10px', fontSize: 16 }}>Plan</h2>
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
@@ -368,7 +368,7 @@ export function SettingsView() {
             </div>
           </div>
 
-          <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card">
             <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Security Architecture</h2>
             <p className="muted small" style={{ margin: 0 }}>
               Everything is encrypted at rest with AES-256-GCM using a key derived
@@ -381,7 +381,7 @@ export function SettingsView() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-          <div className="card" style={{ marginBottom: 0 }}>
+          <div className="card">
             <h2 style={{ margin: '0 0 12px', fontSize: 16 }}>Account &amp; Sync</h2>
             {auth.cloudAvailable ? (
               auth.user ? (
@@ -426,7 +426,7 @@ export function SettingsView() {
           </div>
 
           {auth.cloudAvailable && auth.user && (
-            <div className="card" style={{ marginBottom: 0 }}>
+            <div className="card">
               <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>Change Password</h2>
               <p className="muted small">
                 Your password is the vault key. Changing it re-encrypts the whole
@@ -454,7 +454,7 @@ export function SettingsView() {
             </div>
           )}
 
-          <div className="card" style={{ marginBottom: 0, borderColor: 'color-mix(in srgb, var(--bad) 25%, var(--card-border))' }}>
+          <div className="card" style={{ borderColor: 'color-mix(in srgb, var(--bad) 25%, var(--card-border))' }}>
             <h2 style={{ margin: '0 0 12px', fontSize: 16, color: 'var(--bad)' }}>Danger Zone</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' }}>
               <div>

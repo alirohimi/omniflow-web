@@ -582,7 +582,7 @@ export function ExpensesView() {
       </div>
 
       <div className="grid-2" style={{ marginBottom: 20, alignItems: 'start' }}>
-        <div className="card" style={{ marginBottom: 0 }}>
+        <div className="card">
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8, flexWrap: 'wrap' }}>
             <div className="subtabs" style={{ marginBottom: 0 }}>
               <button
