@@ -455,7 +455,6 @@ h1, h2, h3, .font-display { font-family: var(--font-display); }
 @media (min-width: 768px) {
   .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.grid-2 > .card, .grid-12 > .card, .grid-12 > div > .card { margin: 0; }
 
 /* ---------- Rebalancer Simulator Card ---------- */
 .rebalancer-card {
@@ -1185,11 +1184,10 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
   border: 1px solid var(--card-border);
   border-radius: var(--radius);
   padding: 20px;
-  margin: 12px 0;
+  margin: 0;
   box-shadow: var(--shadow-soft);
   position: relative;
 }
-.card + .card { margin-top: 12px; }
 .card h2 { margin: 0 0 10px; font-size: 16px; font-weight: 700; font-family: var(--font-display); }
 .card h3 { margin: 14px 0 6px; font-size: 11.5px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .6px; }
 
@@ -1202,6 +1200,9 @@ input[type='range'].custom-slider::-webkit-slider-thumb {
 
 /* ---------- Disclosure ---------- */
 .disclosure { margin: 12px 0; }
+/* Grid-level disclosures ride the container gap; in-card disclosures keep
+   the 12px margin as inner spacing. */
+.grid-2 > .disclosure, .grid-12 > .disclosure { margin: 0; }
 .disclosure-toggle {
   width: 100%; min-height: 48px;
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -1655,8 +1656,7 @@ button.chip { cursor: pointer; font: inherit; font-weight: 600; }
   .status-pill { font-size: 10.5px; padding: 2px 8px; }
   .theme-btn { padding: 7px 9px; }
   .content { padding: 12px 12px 92px; }
-  .card { padding: 16px; margin: 10px 0; }
-  .grid-2 > .card, .grid-12 > .card, .grid-12 > div > .card { margin: 0; }
+  .card { padding: 16px; }
   .gem-shell { height: calc(100dvh - 148px); border-radius: var(--radius); }
   .gem-brand-thread { display: none; }
   .gem-scroll { padding: 14px 12px 10px; }
