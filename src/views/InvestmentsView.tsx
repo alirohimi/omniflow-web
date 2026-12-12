@@ -1463,7 +1463,7 @@ export function InvestmentsView() {
           role="region"
           aria-label="Valuation overrides active"
           style={{
-            margin: '12px 0 16px',
+            margin: '16px 0 16px',
             padding: '12px 16px',
             borderColor: 'color-mix(in srgb, var(--warn) 45%, var(--line))',
             background: 'color-mix(in srgb, var(--warn) 8%, var(--card))',
