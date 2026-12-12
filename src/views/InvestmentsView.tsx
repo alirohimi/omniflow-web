@@ -18,8 +18,8 @@ import { FirePanel } from './FirePanel';
 import { AllocationPie, colorForClass, type PieSlice } from '../components/AllocationPie';
 import { fxService, marketDataService } from '../services';
 import { classReferenceSymbol } from '../services/marketData';
-import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, effectiveBrokerValueBase, portfolioPnl } from '../insights';
-import { recordAutoTrackSample, calibrationSanity } from '../insights/autotrack';
+import { computeCapitalDeployment, computeEmergency, effectiveAssetClass, predictedBrokerValueBase, portfolioPnl } from '../insights';
+import { recordAutoTrackSample, calibrationSanity, autoTrackDrift } from '../insights/autotrack';
 import { calibrateAccountNavFactor, calibrateRoboSleeves, planDepositHoldingSync, valueInBase } from '../ai/portfolio';
 import { parseBrokerScreenshot } from '../ai/brokerSync';
 import type { AccountLine } from '../ai/portfolio';
@@ -46,6 +46,55 @@ const isParClass = (c: InvestmentHolding['assetClass']) => PAR_CLASSES.includes(
 
 const parSymbolFor = (c: InvestmentHolding['assetClass']) =>
   c === 'cash' ? 'CASH' : c === 'mmf' ? 'MMF' : c.toUpperCase();
+
+/** Task 018: price the UNSEEDED non-par sleeves of one account (refPrice ≤ 1,
+ *  no usable live quote at sync time) from the asset-class reference ticker,
+ *  so a sync-time calibration sees them as MARKET sleeves — not silent par
+ *  cash, which is what made `calibrateRoboSleeves` inflate `k` and skew every
+ *  refPrice by a constant factor (the "huge error" vs. StashAway).
+ *
+ *  One class ticker fetch per asset class (cached in the map). Returns
+ *  holdingId → { price, currency, fxRate } where `price` is in `currency`
+ *  (the ticker's native quote currency, exactly like the creation flow's
+ *  `fetchSleeveQuote`) and `fxRate` is base-per-quote (1 when in base), so
+ *  the caller can seed the calibration input — and later `refPrice` +
+ *  `refFxRate` — in one consistent unit system. Skipped (stays 0/absent)
+ *  when the fetch fails or the FX rate is unavailable: the sleeve keeps its
+ *  flat value until a live quote lands, same as the existing auto-heal. */
+async function healUnseededSleeves(
+  sleeves: InvestmentHolding[],
+  rates: Awaited<ReturnType<typeof fxService.latest>> | null,
+  base: string,
+): Promise<Map<string, { price: number; currency: string; fxRate: number }>> {
+  const out = new Map<string, { price: number; currency: string; fxRate: number }>();
+  const byClass = new Map<InvestmentHolding['assetClass'], { price: number; currency: string } | null>();
+  for (const s of sleeves) {
+    if (!s.isAllocation || isParClass(s.assetClass)) continue;
+    if (Number.isFinite(s.refPrice) && (s.refPrice ?? 0) > 1) continue;
+    if (!byClass.has(s.assetClass)) {
+      const sym = classReferenceSymbol(s.assetClass);
+      const q = await marketDataService.quote({
+        id: '__ref__', accountId: '', symbol: sym,
+        assetClass: s.assetClass,
+        holdingCurrency: base, units: 1, averageEntryPrice: 1,
+        currentPriceLocal: 0, currentPriceBase: 0,
+      }).catch(() => null);
+      byClass.set(
+        s.assetClass,
+        q && Number.isFinite(q.price) && q.price > 0
+          ? { price: q.price, currency: q.currency || base }
+          : null,
+      );
+    }
+    const ref = byClass.get(s.assetClass);
+    if (!ref) continue;
+    const fx = ref.currency === base ? 1 : (rates ? fxService.toBase(1, ref.currency, rates) : 0);
+    if (Number.isFinite(fx) && fx > 0) {
+      out.set(s.id, { price: ref.price, currency: ref.currency, fxRate: fx });
+    }
+  }
+  return out;
+}
 
 type PortfolioSection = 'satellite' | 'cash' | 'more';
 const sectionForType = (t: InvestmentAccount['accountType']): PortfolioSection =>
@@ -904,7 +953,7 @@ export function InvestmentsView() {
       const patch: Partial<InvestmentAccount> = { initialDepositBase: parsed };
       const shouldSync = depSyncHoldings[a.id] !== false;
       if (shouldSync && line && Math.abs(parsed - oldDep) >= 0.005) {
-        const effBroker = effectiveBrokerValueBase(a, now, rateFn);
+        const effBroker = predictedBrokerValueBase(a, now, rateFn); // Task 018: drift-projected
         const plan = planDepositHoldingSync({
           account: a,
           lines: line.lines,
@@ -968,7 +1017,7 @@ export function InvestmentsView() {
         ? Math.round(preferred * 100) / 100
         : (line && line.costBase > 0 ? Math.round(line.costBase * 100) / 100 : null);
       seeds[a.id] = depVal != null ? String(depVal) : '';
-      const effBroker = effectiveBrokerValueBase(a, Date.now(), rateFn);
+      const effBroker = predictedBrokerValueBase(a, Date.now(), rateFn); // Task 018: drift-projected
       brokerSeeds[a.id] = effBroker != null ? String(Math.round(effBroker * 100) / 100) : '';
       const curVal = effBroker ?? (line?.valueBase ?? 0);
       pnlSeeds[a.id] = depVal != null && curVal > 0
@@ -1074,19 +1123,29 @@ export function InvestmentsView() {
           const needBatch = acctAllocSleeves.some((s) => !isParClass(s.assetClass) && !(live.quotes[s.symbol]?.price > 0));
           const freshQuotes = needBatch ? await marketDataService.batch(acctAllocSleeves).catch(() => ({} as typeof live.quotes)) : {};
           const mergedQuotes = { ...live.quotes, ...freshQuotes };
+          // Task 018: unseeded sleeves (offline creation, refPrice <= 1) get
+          // the class-ticker price NOW, so calibration sees them as market —
+          // not par — and k doesn't inflate by their slice.
+          const healedRefs = await healUnseededSleeves(acctAllocSleeves, rates, base);
           const patches = calibrateRoboSleeves(
             acctAllocSleeves.map((s) => {
               const q = mergedQuotes[s.symbol];
+              const healed = healedRefs.get(s.id);
               const qCur = isParClass(s.assetClass) ? s.holdingCurrency : (q?.currency ?? s.holdingCurrency);
               const curFx = qCur === base ? 1 : (rates ? fxService.toBase(1, qCur, rates) : 0);
+              const live = Number.isFinite(q?.price) && (q?.price ?? 0) > 0 ? q!.price : (healed?.price ?? 0);
+              const liveCur = Number.isFinite(q?.price) && (q?.price ?? 0) > 0 ? qCur : (healed?.currency ?? qCur);
+              const liveFx = Number.isFinite(q?.price) && (q?.price ?? 0) > 0
+                ? (Number.isFinite(curFx) ? curFx : 0)
+                : (healed?.fxRate ?? 0);
               return {
                 id: s.id,
                 assetClass: s.assetClass,
                 allocationPct: s.allocationPct ?? 0,
-                livePrice: q && Number.isFinite(q.price) && q.price > 0 ? q.price : 0,
+                livePrice: live,
                 refPrice: Number.isFinite(s.refPrice) && (s.refPrice ?? 0) > 1 ? s.refPrice! : 0,
-                quoteCurrency: qCur,
-                curFxRate: Number.isFinite(curFx) ? curFx : 0,
+                quoteCurrency: liveCur,
+                curFxRate: liveFx,
               };
             }),
             depositForCalib,
@@ -1139,6 +1198,13 @@ export function InvestmentsView() {
         if (braw !== '' && Number.isFinite(brokerVal) && brokerVal > 0) {
           patch.brokerValueBase = brokerVal;
           patch.brokerValueAt = now;
+          // Task 018: drift memory for EVERY synced account — not just calibratable ones.
+          patch.calibHistory = recordAutoTrackSample(a.calibHistory, {
+            at: now,
+            brokerValueBase: brokerVal,
+            predictedValueBase: line?.valueBase ?? 0,
+            depositBase: depositValid ? totalInvested : (a.initialDepositBase ?? 0),
+          });
           patch.annualYieldPct = Number.isFinite(yieldVal) && yieldVal > 0 ? yieldVal : undefined;
           if (curCode !== base) {
             const fxNow = rates ? fxService.toBase(1, curCode, rates) : 0;
@@ -2467,6 +2533,21 @@ export function InvestmentsView() {
                                     {effPnl >= 0 ? '+' : ''}{formatMoney(effPnl, base)} ({effRet >= 0 ? '+' : ''}{effRet.toFixed(1)}%)
                                   </span>
                                 )}
+                                {(() => {
+                                  const autoPredictRate = autoTrackDrift(a.calibHistory, Date.now());
+                                  if (autoPredictRate.intervals < 2) return null;
+                                  const pctPerDay = (Math.exp(autoPredictRate.perDayLogDrift) - 1) * 100;
+                                  const shown = Math.abs(pctPerDay) < 0.05 ? '<0.05' : Math.abs(pctPerDay).toFixed(2);
+                                  return (
+                                    <span
+                                      className="chip sm"
+                                      style={{ borderColor: 'color-mix(in srgb, var(--accent) 45%, var(--line))', color: 'var(--accent)' }}
+                                      title={`OmniFlow learned this account's broker drift (${autoPredictRate.intervals} measurements) — values auto-project between syncs`}
+                                    >
+                                      auto-predict {shown}%/day
+                                    </span>
+                                  );
+                                })()}
                               </div>
                               <div className="acc-daily">
                                 <DailyChangePill delta={dailyChange.get(a.id) ?? null} base={base} />
@@ -2713,7 +2794,7 @@ export function InvestmentsView() {
                     newDepositBase: newDep,
                     baseCurrency: base,
                     rates: rateFn,
-                    effectiveAccountValueBase: effectiveBrokerValueBase(a, Date.now(), rateFn),
+                    effectiveAccountValueBase: predictedBrokerValueBase(a, Date.now(), rateFn), // Task 018: drift-projected
                   })
                 : null;
               const isFocused = a.id === depFocusId;
@@ -2733,7 +2814,7 @@ export function InvestmentsView() {
                     <div style={{ fontWeight: 700 }}>{a.platformName}</div>
                     <span className="small muted">
                       {a.accountType}
-                      {line && line.valueBase > 0 ? ` · now ${formatMoney(effectiveBrokerValueBase(a, Date.now(), rateFn) ?? line.valueBase, base)}` : ''}
+                      {line && line.valueBase > 0 ? ` · now ${formatMoney(predictedBrokerValueBase(a, Date.now(), rateFn) ?? line.valueBase, base)}` : ''}
                     </span>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: 8 }}>

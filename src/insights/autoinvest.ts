@@ -18,6 +18,7 @@ import type {
   InvestmentAccount,
 } from '../domain/types';
 import type { AccountLine, PortfolioSummary } from '../ai/portfolio';
+import { autoTrackDrift } from './autotrack';
 
 const PERIOD_MS: Record<AutoInvestPeriod, number> = {
   weekly: 7 * 86_400_000,
@@ -110,11 +111,17 @@ export interface PortfolioPnl {
  */
 /** Effective broker-synced value for an account, compounding any recorded
  *  annual yield (e.g. StashAway Simple 3.40% p.a.) daily from `brokerValueAt`
- *  and scaling by live FX when `brokerCurrency` differs from base. */
+ *  and scaling by live FX when `brokerCurrency` differs from base.
+ *
+ *  `driftFactor` (default 1) multiplies in the learned auto-track drift —
+ *  how much faster/slower the broker's own NAV moves vs. our live-ticker
+ *  model, measured from the account's sync history. See
+ *  `predictedBrokerValueBase` for the drift-enabled variant. */
 export function effectiveBrokerValueBase(
   acc: InvestmentAccount,
   now: number = Date.now(),
   rateToBase?: (currency: string) => number,
+  driftFactor = 1,
 ): number | null {
   const baseVal = acc.brokerValueBase;
   if (!(typeof baseVal === 'number' && Number.isFinite(baseVal) && baseVal > 0)) return null;
@@ -142,7 +149,39 @@ export function effectiveBrokerValueBase(
       factor *= curFx / acc.brokerRefFxRate;
     }
   }
+  // Learned drift: multiplicative, guarded exactly like the other terms — a
+  // missing/NaN/stale factor degrades to the frozen value, never breaks it.
+  if (typeof driftFactor === 'number' && Number.isFinite(driftFactor) && driftFactor > 0) {
+    factor *= driftFactor;
+  }
   return baseVal * factor;
+}
+
+/**
+ * The broker value projected FORWARD to `now` using the account's learned
+ * auto-track drift — the "auto-predict" path. A StashAway account that was
+ * synced days ago would otherwise report a FROZEN number while the broker's
+ * own NAV keeps moving; the learned median per-day drift (from
+ * `calibHistory`, clamped in autotrack) closes that gap without needing the
+ * user to re-paste the value daily.
+ *
+ * Guarantees:
+ *  * no `calibHistory` / <2 usable samples → factor 1 (legacy frozen
+ *    behaviour, byte-identical to `effectiveBrokerValueBase`);
+ *  * caps inherited from autoTrackDrift: ±0.5%/day, ±6% total, frozen past
+ *    92 days without a sync;
+ *  * deposit changes between syncs void the interval (money in/out is not
+ *    drift) — projection still anchors on the last sync value. */
+export function predictedBrokerValueBase(
+  acc: InvestmentAccount,
+  now: number = Date.now(),
+  rateToBase?: (currency: string) => number,
+): number | null {
+  if (!(typeof acc.brokerValueBase === 'number' && Number.isFinite(acc.brokerValueBase) && acc.brokerValueBase > 0)) {
+    return null;
+  }
+  const drift = autoTrackDrift(acc.calibHistory, now);
+  return effectiveBrokerValueBase(acc, now, rateToBase, drift.factor);
 }
 
 export function portfolioPnl(
@@ -180,7 +219,10 @@ export function portfolioPnl(
     // user deleted all holdings. Note: unit-test fakeSummary fixtures pass
     // lines: [] with valueBase > 0, so checking BOTH keeps those working.
     const hasAssets = (l.lines?.length ?? 0) > 0 || quoteValue > 0;
-    const brokerValue = hasAssets ? effectiveBrokerValueBase(acc, now, options?.rateToBase) : null;
+    // Predicted = broker value at last sync, projected forward by the learned
+    // auto-track drift (factor 1 when no usable history → legacy frozen value,
+    // so old vaults are byte-identical). null → fall back to the live quote.
+    const brokerValue = hasAssets ? predictedBrokerValueBase(acc, now, options?.rateToBase) : null;
     const valueBase = hasAssets ? (brokerValue ?? quoteValue) : 0;
     let capitalBase =
       Number.isFinite(acc.initialDepositBase) && (acc.initialDepositBase ?? 0) > 0

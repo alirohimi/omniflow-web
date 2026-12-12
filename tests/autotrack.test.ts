@@ -168,3 +168,52 @@ describe('buildPortfolio — drift correction on allocation sleeves', () => {
   });
 });
 
+describe('buildPortfolio — drift correction on navFactor (unit-based) lines', () => {
+  const rates = () => 1; // everything in base currency
+  // A plain (non-allocation) holding: 1,000 units × price 10.00 = 10,000 base.
+  const navHolding = (over: Partial<InvestmentHolding> = {}) => ({
+    id: 'h1',
+    accountId: 'a1',
+    symbol: 'VTSAX',
+    assetClass: 'equity-us',
+    holdingCurrency: 'MYR',
+    units: 1_000,
+    averageEntryPrice: 10,
+    currentPriceLocal: 10,
+    currentPriceBase: 10_000,
+    isAllocation: false,
+    ...over,
+  } as InvestmentHolding);
+
+  it('scales a navFactor account\'s NON-par line by the drift factor (Task 018)', () => {
+    const history = [
+      sample({ at: 1 * DAY, brokerValueBase: 10_000, predictedValueBase: 10_000, depositBase: 10_000 }),
+      sample({ at: 11 * DAY, brokerValueBase: 10_100, predictedValueBase: 10_050, depositBase: 10_000 }),
+    ];
+    const acc = accOf({ navFactor: 1.2, calibHistory: history });
+    const p = buildPortfolio([acc], [navHolding()], {}, 'MYR', rates, 12 * DAY);
+    const unscaled = 10_000 * 1.2;
+    expect(p.totalValueBase).toBeGreaterThan(unscaled); // drift pushed it up
+    expect(p.totalValueBase).toBeLessThan(unscaled * 1.01); // …but bounded (<+1%)
+  });
+
+  it('leaves par (cash) lines flat even when the account has drift history', () => {
+    const history = [
+      sample({ at: 1 * DAY, brokerValueBase: 10_000, predictedValueBase: 10_000, depositBase: 10_000 }),
+      sample({ at: 11 * DAY, brokerValueBase: 10_100, predictedValueBase: 10_050, depositBase: 10_000 }),
+    ];
+    const acc = accOf({ navFactor: 1.2, calibHistory: history });
+    const cash = navHolding({ id: 'h2', symbol: 'CASH', assetClass: 'cash', units: 1_000, currentPriceLocal: 1 });
+    const p = buildPortfolio([acc], [cash], {}, 'MYR', rates, 12 * DAY);
+    // Par: price defaults to 1 (par unit) and par lines are NEVER navFactor- or
+    // drift-scaled (flat by design — cash doesn't track a ticker).
+    expect(p.totalValueBase).toBeCloseTo(1_000, 4);
+  });
+
+  it('no history → factor 1: navFactor scaling only (regression, no change)', () => {
+    const acc = accOf({ navFactor: 1.2 });
+    const p = buildPortfolio([acc], [navHolding()], {}, 'MYR', rates, 12 * DAY);
+    expect(p.totalValueBase).toBeCloseTo(10_000 * 1.2, 4);
+  });
+});
+

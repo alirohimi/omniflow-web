@@ -152,11 +152,17 @@ export function buildPortfolio(
     const isPar = h.assetClass === 'cash' || h.assetClass === 'mmf';
     const { valueBase, valueLocal, costBase, ok } = valueInBase(h, q, base, rates);
     const navScale = !isPar ? (navFactorById.get(h.accountId) ?? 1) : 1;
+    // Task 018: unit-based (navFactor) lines get the SAME learned auto-track
+    // drift correction as allocation sleeves — so a StashAway account that
+    // was calibrated to track its live quotes keeps hugging the broker
+    // BETWEEN syncs. Par lines stay flat (cash doesn't track a ticker).
+    const driftScale = !isPar ? (driftById.get(h.accountId) ?? 1) : 1;
+    const scale = navScale * driftScale;
     return {
       holding: h,
       quote: q,
-      valueBase: valueBase * navScale,
-      valueLocal: valueLocal * navScale,
+      valueBase: valueBase * scale,
+      valueLocal: valueLocal * scale,
       costBase,
       currency: q?.currency ?? h.holdingCurrency,
       ok,
