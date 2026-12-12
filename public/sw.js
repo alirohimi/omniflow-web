@@ -1,7 +1,8 @@
 // OmniFlow service worker — offline app-shell caching.
 //
 // Subpath-safe: all cache keys are RELATIVE to the SW's own location, so it
-// works at both "/" (root) and "/omniflow-web/" (GitHub Pages subpath).
+// works at any deploy base — root ("/") for Cloudflare Pages / Vercel, or a
+// subpath (GitHub Pages project hosting) when BASE_URL is set.
 //
 // Strategy:
 //   - navigations + index.html: NETWORK-FIRST, cache fallback only.
