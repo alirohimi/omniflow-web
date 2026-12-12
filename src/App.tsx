@@ -8,6 +8,7 @@ import { AuthProvider, useAuthStore } from './auth/AuthProvider';
 import { ToastProvider } from './components/Toast';
 import { VaultGate } from './views/VaultGate';
 import { AccountGate } from './views/AccountGate';
+import { RecoveryGate } from './views/RecoveryGate';
 import { DashboardView } from './views/DashboardView';
 import { ExpensesView } from './views/ExpensesView';
 import { InvestmentsView } from './views/InvestmentsView';
@@ -83,6 +84,12 @@ function Shell() {
     }
     if (auth.user === null) {
       return <AccountGate />;
+    }
+    // The "Forgot password?" recovery link has just landed (PASSWORD_RECOVERY
+    // fired on load): collect the new password and reconcile the vault
+    // before entering the shell. Disarms via clearRecovery() on onDone.
+    if (auth.pendingRecovery) {
+      return <RecoveryGate onDone={() => auth.clearRecovery()} />;
     }
     // signed in: the vault auto-unlocks with the account password; a refresh
     // or manual lock lands on the one-field password gate (VaultGate) below.
