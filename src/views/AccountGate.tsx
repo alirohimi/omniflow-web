@@ -6,6 +6,9 @@
 // auth.uid()). The account password doubles as the vault key: on first run
 // the vault is auto-created under it, on later sign-ins it auto-unlocks.
 // There is no second passphrase — one credential, end to end.
+//
+// "Forgot password?" (Task 019) requests a GoTrue recovery email; the link
+// lands back on this app and RecoveryGate handles the rest.
 // ============================================================================
 
 import { useState, type FormEvent } from 'react';
@@ -21,6 +24,8 @@ export function AccountGate() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
@@ -38,6 +43,28 @@ export function AccountGate() {
       setErr(ex instanceof Error ? ex.message : String(ex));
     } finally {
       setBusy(false);
+    }
+  };
+
+  // "Forgot password?": request the GoTrue recovery email. GoTrue accepts the
+  // request without revealing whether the account exists, so we always show
+  // the same confirmation; a real Supabase error (misconfigured, blocked)
+  // surfaces in the err slot.
+  const forgotPassword = async () => {
+    setErr(null);
+    setResetSent(false);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
+      setErr('Enter your email first, then tap Forgot password?');
+      return;
+    }
+    setResetBusy(true);
+    try {
+      await auth.resetPassword(email.trim());
+      setResetSent(true);
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : String(ex));
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -102,6 +129,25 @@ export function AccountGate() {
           </button>
         </form>
 
+        {mode === 'signin' && (
+          <button
+            className="link"
+            style={{ display: 'block', margin: '10px auto 0' }}
+            disabled={resetBusy}
+            onClick={() => void forgotPassword()}
+          >
+            {resetBusy ? 'Sending…' : 'Forgot password?'}
+          </button>
+        )}
+
+        {resetSent && (
+          <div className="notice" role="status">
+            If that email has an account, a password reset link has been sent.
+            Check your inbox (and spam) — the link opens back here, where you
+            set the new password.
+          </div>
+        )}
+
         <div className="err">{err ?? ''}</div>
 
         <button
@@ -109,6 +155,7 @@ export function AccountGate() {
           style={{ width: '100%', marginTop: 8 }}
           onClick={() => {
             setErr(null);
+            setResetSent(false);
             setMode((m) => (m === 'signin' ? 'signup' : 'signin'));
           }}
         >
