@@ -1,13 +1,13 @@
-# OmniFlow — Cloudflare Pages SPA routing (root-domain deploy).
+# OmniFlow - Cloudflare Pages SPA routing (root-domain deploy).
 #
 # CF Pages matches real static files in the publish dir BEFORE redirect rules,
 # so /assets/*, /sw.js, /manifest.webmanifest, /icon-*.png, /favicon.ico,
 # /robots.txt, /sitemap.xml, /adacode-relay.json always resolve as files.
 # The catch-all below only ever fires for unknown paths.
 #
-# Single-SPA catch-all: the app has no client routes — every unknown path
-# boots the app shell (which renders its own states). 200 prevents the
-# browser painting a native 404 on in-app deep-link refresh. A custom
-# 404.html exists for hosts/paths that produce a true 404 (Vercel, GH Pages);
-# under this global catch-all it is unreachable, which is intended.
+# Single-SPA catch-all: the app has no client routes; every unknown path boots
+# the app shell (which renders its own states). 200 prevents the browser
+# painting a native 404 on in-app deep-link refresh. A custom 404.html exists
+# for hosts/paths that produce a true 404 (Vercel, GH Pages); under this global
+# catch-all it is unreachable, which is intended.
 /*  /index.html  200

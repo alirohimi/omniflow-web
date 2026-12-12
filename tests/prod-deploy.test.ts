@@ -143,6 +143,15 @@ describe('A6: VITE_SITE_URL build-time injection (vite.config.ts)', () => {
     expect(s).toContain('transformIndexHtml');
     expect(s).toContain('closeBundle');
   });
+  it('excludes 404.html from the CF Pages publish dir so the _redirects catch-all owns unknown paths', () => {
+    // CF Pages precedence quirk: a 404.html in the publish dir shadows the
+    // `/* -> /index.html 200` catch-all, turning SPA deep-link refreshes into
+    // HTTP 404s. The CF_PAGES=true build must drop it from dist/.
+    const s = read('vite.config.ts');
+    expect(s).toMatch(/CF_PAGES/);
+    expect(s).toMatch(/404\.html/);
+    expect(s).toMatch(/rmSync\(resolve\(outDir,\s*'404\.html'\)/);
+  });
 });
 
 // ---- A7: .env.example -----------------------------------------------------------

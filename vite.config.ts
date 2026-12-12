@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 // Base is env-driven. DEFAULT (root-domain deploys: Cloudflare Pages / Vercel):
@@ -45,6 +45,18 @@ function siteMetaPlugin() {
         if (existsSync(p)) {
           writeFileSync(p, readFileSync(p, 'utf8').split('%VITE_SITE_URL%').join(effective));
         }
+      }
+      // Task 017 (CF Pages SPA routing fix): on Cloudflare Pages a 404.html in
+      // the publish dir takes precedence over the `/* -> /index.html 200`
+      // catch-all in _redirects, so unknown client paths would serve the
+      // custom-404 page (HTTP 404) instead of booting the SPA shell. When the
+      // build targets CF Pages (CF_PAGES=true is set by the CF Pages build
+      // environment; mirrored locally for wrangler-based deploys), exclude the
+      // 404.html from the publish dir so the catch-all owns all unknown paths.
+      // Vercel keeps 404.html (its SPA rewrite + custom 404 semantics differ)
+      // and the GH Pages subpath fallback is unaffected.
+      if (process.env.CF_PAGES === 'true') {
+        rmSync(resolve(outDir, '404.html'), { force: true });
       }
     },
   };
